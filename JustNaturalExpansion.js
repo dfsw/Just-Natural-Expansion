@@ -4327,14 +4327,8 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         var ach = new Game.Achievement(name, finalDesc, finalIcon);
 
         // init vanilla properties
-        ach.id = Game.AchievementsN;
-        ach.name = name;
-        ach.dname = name;
-        ach.shortName = name; // Required for Game.Win notification
-        ach.desc = finalDesc;
-        ach.baseDesc = finalDesc;
         ach.ddesc = finalDesc;
-
+		
         if (name === 'Beyond the Leaderboard') {
             ach.pool = 'shadow';
             ach.order = order;
@@ -4365,8 +4359,6 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         }
         ach.hide = 0;
 
-        ach.name = name;
-        ach.icon = finalIcon;
         ach.vanilla = false; // Mark as non-vanilla achievement
 
         // Add source text with mod icon and name
@@ -4379,12 +4371,6 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         if (requirement) {
             ach.requirement = requirement;
         }
-
-        // Register with game systems
-        Game.AchievementsById[Game.AchievementsN] = ach;
-        Game.Achievements[name] = ach; // Also register by name for Game.Win to work
-        ach.id = Game.AchievementsN;
-        Game.AchievementsN++;
 
         // If this achievement was restored from save, protect it from vanilla resets
         if (ach._restoredFromSave && ach.won === 1) {
