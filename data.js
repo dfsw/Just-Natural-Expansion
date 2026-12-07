@@ -3379,3 +3379,6 @@ window.JNEData = {
         { building: 'You', level10: 'Self-improvement', level15: 'Identity custodian', level15Order: 2620.627, level20: 'First Person Plural', level20Order: 2620.637 }
     ]
 };
+
+// 0.8.x builds load this file from @main and still read the old key
+if (window.JNEData && !window.JNEData.donutUpgradeNames) window.JNEData.donutUpgradeNames = window.JNEData.boxUpgradeNames;
