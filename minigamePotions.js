@@ -3,7 +3,7 @@
 (function() {
 'use strict';
 
-const POTIONS_VERSION = '1.1.15';
+const POTIONS_VERSION = '1.1.16';
 
 // =====================================================================
 // Potions
@@ -2715,7 +2715,7 @@ PotionsM._registerHooks = function() {
     PotionsM._hookGrimoire();
     Game.registerHook('check', function() {
         var GM = Game.Objects['Wizard tower'] && Game.Objects['Wizard tower'].minigame;
-        if (GM && GM.castSpell && !GM.castSpell._potionsHooked && !GM._potionsCastWrapped) PotionsM._hookGrimoire();
+        if (GM && GM.castSpell && !GM.castSpell._potionsHooked) PotionsM._hookGrimoire();
     });
 
     // Hook Garden harvest for plant-based reagent drops/soil change tracking
@@ -2949,7 +2949,7 @@ PotionsM._hookGarden = function() {
         Game._potionsGardenHooked = true;
         return;
     }
-    if (!FM._jneOriginalHarvest) FM._jneOriginalHarvest = FM.harvest;
+    FM._jneOriginalHarvest = FM.harvest; // current (unhooked) vanilla fn; relaunch replaces it
     var wrapper = function(x, y, manual) {
         var FM = Game.Objects['Farm'].minigame;
         var PM = FM.harvest._potionsM || PotionsM;
@@ -2974,20 +2974,23 @@ PotionsM._hookGarden = function() {
     };
     FM.harvest = wrapper;
 
-    // Track soil changes for terra
+    // Track soil changes for terra (registered once; re-wraps only refresh the baseline)
     PotionsM._lastGardenSoil = FM.soil || 0;
-    Game.registerHook('logic', function() {
-        if (PotionsM._loading) return;
-        var FM2 = Game.Objects['Farm'] && Game.Objects['Farm'].minigame;
-        if (!FM2) return;
-        var soil = FM2.soil || 0;
-        if (soil !== PotionsM._lastGardenSoil) {
-            for (var x = 0; x < 15; x++) { //soil changes get X extra rolls
-                if (PotionsM.reagentRoll('terra')) { PotionsM._addReagent('terra', 1, 'soil_change'); break; }
+    if (!Game._potionsGardenSoilHooked) {
+        Game._potionsGardenSoilHooked = true;
+        Game.registerHook('logic', function() {
+            if (PotionsM._loading) return;
+            var FM2 = Game.Objects['Farm'] && Game.Objects['Farm'].minigame;
+            if (!FM2) return;
+            var soil = FM2.soil || 0;
+            if (soil !== PotionsM._lastGardenSoil) {
+                for (var x = 0; x < 15; x++) { //soil changes get X extra rolls
+                    if (PotionsM.reagentRoll('terra')) { PotionsM._addReagent('terra', 1, 'soil_change'); break; }
+                }
+                PotionsM._lastGardenSoil = soil;
             }
-            PotionsM._lastGardenSoil = soil;
-        }
-    });
+        });
+    }
 
     FM.harvest._potionsHooked = true;
     FM.harvest._potionsM = PotionsM;
@@ -3006,7 +3009,7 @@ PotionsM._hookMarket = function() {
         return;
     }
 
-    if (!MM._jneOriginalBuyGood) MM._jneOriginalBuyGood = MM.buyGood;
+    MM._jneOriginalBuyGood = MM.buyGood;
     var wrapperBuy = function(id, n) {
         var MM = Game.Objects['Bank'].minigame;
         var PM = MM.buyGood._potionsM || PotionsM;
@@ -3026,7 +3029,7 @@ PotionsM._hookMarket = function() {
     wrapperBuy._potionsM = PotionsM;
     MM.buyGood = wrapperBuy;
 
-    if (!MM._jneOriginalSellGood) MM._jneOriginalSellGood = MM.sellGood;
+    MM._jneOriginalSellGood = MM.sellGood;
     var wrapperSell = function(id, n) {
         var MM = Game.Objects['Bank'].minigame;
         var PM = MM.sellGood._potionsM || PotionsM;
@@ -3047,19 +3050,22 @@ PotionsM._hookMarket = function() {
 
     // Track broker hires via logic hook delta, 1000 rolls per broker hired
     PotionsM._lastBrokers = MM.brokers || 0;
-    Game.registerHook('logic', function() {
-        if (PotionsM._loading) return;
-        var MM2 = Game.Objects['Bank'] && Game.Objects['Bank'].minigame;
-        if (!MM2) return;
-        var brokers = MM2.brokers || 0;
-        var delta = brokers - PotionsM._lastBrokers;
-        if (delta > 0) {
-            for (var k = 0; k < delta * 1000; k++) { //hiring a broker gets 1000 rolls
-                if (PotionsM.reagentRoll('distilled_greed')) { PotionsM._addReagent('distilled_greed', 1, 'broker'); break; }
+    if (!Game._potionsBrokerHooked) {
+        Game._potionsBrokerHooked = true;
+        Game.registerHook('logic', function() {
+            if (PotionsM._loading) return;
+            var MM2 = Game.Objects['Bank'] && Game.Objects['Bank'].minigame;
+            if (!MM2) return;
+            var brokers = MM2.brokers || 0;
+            var delta = brokers - PotionsM._lastBrokers;
+            if (delta > 0) {
+                for (var k = 0; k < delta * 1000; k++) { //hiring a broker gets 1000 rolls
+                    if (PotionsM.reagentRoll('distilled_greed')) { PotionsM._addReagent('distilled_greed', 1, 'broker'); break; }
+                }
+                PotionsM._lastBrokers = brokers;
             }
-            PotionsM._lastBrokers = brokers;
-        }
-    });
+        });
+    }
 
     MM.buyGood._potionsHooked = true;
     MM.buyGood._potionsM = PotionsM;
@@ -3072,7 +3078,7 @@ PotionsM._hookGrimoire = function() {
     if (!GM || !GM.castSpell) return;
 
     // Wrap castSpell if it is not already wrapped by us, and always update the current PotionsM reference
-    if (!GM.castSpell._potionsHooked && !GM._potionsCastWrapped) {
+    if (!GM.castSpell._potionsHooked) {
 
         var originalCastSpell = GM.castSpell;
         var wrapper = function(spell, obj) {
