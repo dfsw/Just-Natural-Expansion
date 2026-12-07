@@ -5,7 +5,7 @@
     'use strict';
 
     var modName = 'Just Natural Expansion';
-    var modVersion = '0.8.6';
+    var modVersion = '0.9.0';
     var debugMode = false;
     var BETA_MODE = false;
 
@@ -132,12 +132,27 @@
         } catch (e) {}
     }
 
+    // Just crash protecting other people shitty work.
+    function refreshVanillaMenu() {
+        if (!Game.UpdateMenu) return;
+        try {
+            Game.UpdateMenu();
+        } catch (e) {
+            errorLog('Menu refresh skipped:', e && e.message);
+        }
+    }
+
+    function refreshStore() {
+        Game.storeToRefresh = 1;
+        Game.upgradesToRebuild = 1;
+        Game.recalculateGains = 1;
+        if (Game.RefreshStore) Game.RefreshStore();
+        if (Game.RebuildUpgrades) Game.RebuildUpgrades();
+    }
+
     // Modular lifetime variable capture system
     var sessionBaselines = {
-        cookieClicks: 0,
-        reindeerClicked: 0,
         wrinklersPopped: 0,
-        pledges: 0,
         lanternsClicked: 0
     };
 
@@ -181,6 +196,7 @@
     // Sprite sheet is already loaded (see top of file) by the time initializeMod() runs.
     if (!Game.JNE) Game.JNE = {};
     Game.JNE.beta = BETA_MODE;
+    Game.JNE.refreshStore = refreshStore;
     Game.JNE.icon = function(x, y, sheetName) {
         // Handle both calling conventions
         if (typeof x === 'object' && x !== null) {
@@ -195,21 +211,18 @@
     };
     window.JNE = Game.JNE;
 
-    Game.Tiers['jne1'] = { name: 'Sterlicious', color: '#DDEAF0', special: 1, unlock: -1 };
-    Game.Tiers['jne2'] = { name: 'Championchip', color: '#FFF05A', special: 1, unlock: -1 };
-    Game.Tiers['jne3'] = { name: 'Gumshoechew', color: '#D8A868', special: 1, unlock: -1 };
-    Game.Tiers['jne4'] = { name: 'Atomalt', color: '#20B8C8', special: 1, unlock: -1 };
-    Game.Tiers['jne5'] = { name: 'Groovium', color: '#FF1A90', special: 1, unlock: -1 };
-    Game.Tiers['jne6'] = { name: 'Retroffee', color: '#E87038', special: 1, unlock: -1 };
-    Game.Tiers['jne7'] = { name: 'Synthberry', color: '#FF3A90', special: 1, unlock: -1 };
-    Game.Tiers['jne8'] = { name: 'Neonblast', color: '#20F0D8', special: 1, unlock: -1 };
-    Game.Tiers['jne9'] = { name: 'Cybercandy', color: '#A880FF', special: 1, unlock: -1 };
-    Game.Tiers['jne10'] = { name: 'Magmallow', color: '#D81A00', special: 1, unlock: -1 };
-    Game.Tiers['jne11'] = { name: 'Blazium', color: '#D01078', special: 1, unlock: -1 };
+    // special keeps vanilla from treating these as building tiers
+    var JNE_TIER_NAMES = ['Sterlicious', 'Championchip', 'Gumshoechew', 'Atomalt', 'Groovium', 'Retroffee', 'Synthberry', 'Neonblast', 'Cybercandy', 'Magmallow', 'Blazium'];
+    var JNE_TIER_COLORS = ['#DDEAF0', '#FFF05A', '#D8A868', '#20B8C8', '#FF1A90', '#E87038', '#FF3A90', '#20F0D8', '#A880FF', '#D81A00', '#D01078'];
+    JNE_TIER_NAMES.forEach(function(name, i) {
+        Game.Tiers['jne' + (i + 1)] = { name: name, color: JNE_TIER_COLORS[i], special: 1, unlock: -1, unshackleUpgrade: 'Unshackled ' + name.toLowerCase() };
+    });
 
-    // jne2 starts at `base`, +1 tier per 50, capped at jne11 (buildings base 800, kittens 550)
+    function jneTierFor(threshold, base) {
+        return 'jne' + Math.min(11, Math.max(1, Math.floor((threshold - base) / 50) + 2));
+    }
     function addJNETierLabel(upgrade, threshold, base) {
-        upgrade.tier = 'jne' + Math.min(11, Math.max(1, Math.floor((threshold - base) / 50) + 2));
+        upgrade.tier = jneTierFor(threshold, base);
     }
 
 var pendingTerminalMinigameSave = '';
@@ -393,6 +406,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         reindeerClicked: 0,
         stockMarketAssets: 0,
         shinyWrinklersPopped: 0,
+        clicklersPopped: 0,
         wrathCookiesClicked: 0,
         totalCookieClicks: 0,
         wrinklersPopped: 0,
@@ -462,28 +476,26 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         if (!Game.JNE) Game.JNE = {};
         Game.JNE.bingoJackpotWins = Game.JNE.bingoJackpotWins || 0;
         Game.JNE.cookieFishCaught = Game.JNE.cookieFishCaught || 0;
-        sessionBaselines.cookieClicks = Game.cookieClicks || 0;
-        sessionBaselines.reindeerClicked = Game.reindeerClicked || 0;
         sessionBaselines.wrinklersPopped = Game.wrinklersPopped || 0;
-        sessionBaselines.pledges = Game.pledges || 0;
         trackedWrinklersPopped = Game.wrinklersPopped || 0;
         Object.keys(sessionDeltas).forEach(key => sessionDeltas[key] = 0);
     }
 
+    // runs before vanilla zeroes the run counters, so it reads the live values
+    function foldRunCounters() {
+        lifetimeData.totalCookieClicks = (lifetimeData.totalCookieClicks || 0) + (Game.cookieClicks || 0);
+        lifetimeData.reindeerClicked = (lifetimeData.reindeerClicked || 0) + (Game.reindeerClicked || 0);
+        lifetimeData.pledges = (lifetimeData.pledges || 0) + (Game.pledges || 0);
+    }
+
     function captureLifetimeData() {
         if (hasCapturedThisAscension) return;
-        var totalCookieClicks = sessionBaselines.cookieClicks;
-        var totalReindeerClicked = sessionBaselines.reindeerClicked;
-        var totalPledges = sessionBaselines.pledges;
         var currentCookieFish = (Game.JNE && Game.JNE.cookieFishCaught) ? Game.JNE.cookieFishCaught : 0;
         lifetimeData.cookieFishCaught = (lifetimeData.cookieFishCaught || 0) + currentCookieFish;
         if (Game.JNE) Game.JNE.cookieFishCaught = 0;
         var currentBingoJackpots = (Game.JNE && Game.JNE.bingoJackpotWins) ? Game.JNE.bingoJackpotWins : 0;
         lifetimeData.bingoJackpotWins = (lifetimeData.bingoJackpotWins || 0) + currentBingoJackpots;
         if (Game.JNE) Game.JNE.bingoJackpotWins = 0;
-        lifetimeData.totalCookieClicks += totalCookieClicks;
-        lifetimeData.reindeerClicked += totalReindeerClicked;
-        lifetimeData.pledges += totalPledges;
         lifetimeData.lanternsClicked = (lifetimeData.lanternsClicked || 0) + (modTracking.lanternsClicked || 0);
         modTracking.lanternsClicked = 0;
         lifetimeData.turkeysCaught = (lifetimeData.turkeysCaught || 0) + (modTracking.turkeysCaught || 0);
@@ -551,11 +563,6 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
             }
         });
 
-        if (Game.JNE && Game.JNE.HeavenlyUpgrades &&
-            typeof Game.JNE.HeavenlyUpgrades.unlockDonutsAfterReincarnate === 'function') {
-            Game.JNE.HeavenlyUpgrades.unlockDonutsAfterReincarnate();
-        }
-
         resetUnlockStateCache();
 
         // refresh CM's cache after ascension reset
@@ -586,6 +593,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                 reindeerClicked: 0,
                 stockMarketAssets: 0,
                 shinyWrinklersPopped: 0,
+                clicklersPopped: 0,
                 wrathCookiesClicked: 0,
                 totalCookieClicks: 0,
                 wrinklersPopped: 0,
@@ -683,6 +691,10 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
 
     function getLifetimeShinyWrinklers() {
         return lifetimeData.shinyWrinklersPopped || 0;
+    }
+
+    function getLifetimeClicklers() {
+        return lifetimeData.clicklersPopped || 0;
     }
 
     function getLifetimeWrathCookies() {
@@ -1089,7 +1101,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
 
         // custom building multipliers, only if building upgrades enabled
         if (modSettings.enableBuildingUpgrades) {
-            addCustomBuildingMultipliers();
+            setupBuildingUpgradeMultipliers();
         }
 
         // unlock states for all enabled upgrade categories, for immediate store visibility
@@ -1106,12 +1118,8 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         if (Game.CalculateGains) { Game.CalculateGains(); }
         if (Game.recalculateGains) { Game.recalculateGains = 1; }
 
-        // Force immediate store refresh
-        Game.storeToRefresh = 1;
-        Game.upgradesToRebuild = 1;
-        if (Game.RefreshStore) { Game.RefreshStore(); }
-        if (Game.RebuildUpgrades) { Game.RebuildUpgrades(); }
-        if (Game.UpdateMenu) { Game.UpdateMenu(); }
+        refreshStore();
+        refreshVanillaMenu();
 
         checkAndMarkBeyondTheLeaderboard();
 
@@ -1486,11 +1494,8 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                         Game.recalculateGains = 1;
                     }
 
-                    Game.storeToRefresh = 1;
-                    Game.upgradesToRebuild = 1;
-                    if (Game.RefreshStore) { Game.RefreshStore(); }
-                    if (Game.RebuildUpgrades) { Game.RebuildUpgrades(); }
-                    if (Game.UpdateMenu) { Game.UpdateMenu(); }
+                    refreshStore();
+                    refreshVanillaMenu();
 
                 };
 
@@ -1589,11 +1594,8 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                     Game.recalculateGains = 1;
                 }
 
-                Game.storeToRefresh = 1;
-                Game.upgradesToRebuild = 1;
-                if (Game.RefreshStore) { Game.RefreshStore(); }
-                if (Game.RebuildUpgrades) { Game.RebuildUpgrades(); }
-                if (Game.UpdateMenu) { Game.UpdateMenu(); }
+                refreshStore();
+                refreshVanillaMenu();
 
                 // Force immediate synchronous save before showing prompt
                 requestModSave(true);
@@ -2327,6 +2329,15 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                         'Shiny wrinklers burst'
                     );
                     lifetimeStatsHTML += formatLifetimeStat(
+                        Game.JNE.getLifetimeClicklers(),
+                        'Clicklers burst'
+                    );
+                    lifetimeStatsHTML += formatLifetimeStat(
+                        Game.JNE.getLifetimeWrinklers(),
+                        'Wrinklers burst',
+                        true
+                    );
+                    lifetimeStatsHTML += formatLifetimeStat(
                         Game.JNE.getLifetimeWrathCookies(),
                         'Wrath cookies clicked'
                     );
@@ -2334,11 +2345,6 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                     lifetimeStatsHTML += formatLifetimeStat(
                         Game.JNE.getLifetimeCookieClicks(),
                         'Cookie clicks'
-                    );
-                    lifetimeStatsHTML += formatLifetimeStat(
-                        Game.JNE.getLifetimeWrinklers(),
-                        'Wrinklers burst',
-                        true
                     );
                     var currentSessionFish = (Game.JNE && Game.JNE.cookieFishCaught) ? Game.JNE.cookieFishCaught : 0;
                     var lifetimeFish = lifetimeData.cookieFishCaught || 0;
@@ -3021,12 +3027,16 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
             // Preserve existing data if we're not getting valid new data
             var existingData = Game.JNE.heavenlyUpgradesSavedData;
 
+            // only a block parsed from the save file may remove upgrades on load
+            Game.JNE._huFileBlock = null;
+
             if (typeof serializedState === 'string' && serializedState !== '') {
                 try {
                     var newData = JSON.parse(serializedState);
                     // Only replace if we got valid new data
                     if (newData && typeof newData === 'object') {
                         Game.JNE.heavenlyUpgradesSavedData = newData;
+                        if (newData.version && Array.isArray(newData.boughtUpgrades)) Game.JNE._huFileBlock = newData;
                     } else if (existingData) {
                         // Keep existing data if new data is invalid
                                             } else {
@@ -3150,7 +3160,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         }
     }
 
-    // Thanksgiving golden cookie art: the 4x2 coupon sheet is scaled to each build's own cookie size (128px on web, 96px on Steam), so frames are never clipped.
+    // Thanksgiving golden cookie art (128px on web, 96px on Steam)
     function injectGoldenInitFunc() {
         var g = Game.shimmerTypes && Game.shimmerTypes['golden'];
         if (!g || g._jneInitInjected || !g.initFunc) return;
@@ -3329,7 +3339,13 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                 "}" +
                 "//JNE_STORM_DEVOTION_END\n";
 
-            // === PREDICTOR MODE HANDLING ===
+            var pactRoll = function(v) {
+                return "if(me.wrath>0&&" + v + "!='blood frenzy'&&this.chain==0&&!me.force&&Game.Has('Pact with the devil')){" +
+                    "var _jneW=0;for(var _jneI=0;_jneI<Game.wrinklers.length;_jneI++)if(Game.wrinklers[_jneI].phase>0)_jneW++;" +
+                    "if(Math.random()<_jneW*0.0075)" + v + "='blood frenzy';" +
+                "}";
+            };
+
             var predictorMod = "//JNE_PREDICTOR\n" +
                 "if(me._predictionMode){" +
                     "var _savedLast=this.last,_savedChain=this.chain,_savedTotal=this.totalFromChain;" +
@@ -3341,7 +3357,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                         "Game.gainBuff=_origs.gainBuff;Game.Earn=_origs.Earn;Game.Spend=_origs.Spend;Game.Popup=_origs.Popup;Game.SparkleAt=_origs.SparkleAt;Game.DropEgg=_origs.DropEgg;Game.Win=_origs.Win;Game.Unlock=_origs.Unlock;Game.gainLumps=_origs.gainLumps;Game.killBuff=_origs.killBuff;if(Game.useSwap)Game.useSwap=_origs.useSwap;if(Game.forceUnslotGod)Game.forceUnslotGod=_origs.forceUnslotGod;if(_origs.PlaySound)window.PlaySound=_origs.PlaySound;" +
                         "this.last=_savedLast;this.chain=_savedChain;this.totalFromChain=_savedTotal;" +
                     "}" +
-                    "me._predictedChoice=_captured;return;" +
+                    pactRoll('_captured') + "me._predictedChoice=_captured;return;" +
                 "}" +
                 "//JNE_PREDICTOR_END\n";
 
@@ -3377,6 +3393,11 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
 
             // Inject zodiacGC after var list=[] (exact vanilla pattern)
             str = str.replace("var list=[];", "var list=[];\n" + zodiacGC);
+
+            str = str.replace("var choice=choose(list);", "var choice=choose(list);\n//JNE_PACT\n" + pactRoll('choice') + "\n//JNE_PACT_END\n");
+
+            str = str.replace("if (Game.Objects[i].amount>=10) list.push(Game.Objects[i].id);", "if (Game.Objects[i].amount>=10) {var _jneN=10;if(Game.Has('Unique buildings')&&Game.hasBuff(((Game.goldenCookieBuildingBuffs||{})[Game.Objects[i].name]||[])[0]))_jneN=9;for(var _jneK=0;_jneK<_jneN;_jneK++)list.push(Game.Objects[i].id);}");
+            str = str.replace("if (Game.canLumps() && Math.random()<0.0005) list.push('free sugar lump');", "if (Game.canLumps() && Math.random()<0.0005*(Game.Has('Even sweeter')?1.5:1)) list.push('free sugar lump');");
 
             // Replace vanilla chain cookie block using regex with flexible whitespace
             // Match entire vanilla chain block from else if to closing brace
@@ -3625,6 +3646,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                             lifetimeData.shinyWrinklersPopped++;
 
                         }
+                        if (me && me.type == 2) lifetimeData.clicklersPopped++;
 
                         // Check for golden wrinkler achievement
                         // Use the previous state's sucked value since the current state is already popped
@@ -3811,16 +3833,88 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
             GM._jneSpellSlinger = true;
             var original = GM.castSpell; // closure, not a shared property, so other wrappers can't loop back
             GM.castSpell = function(spell, obj) {
+                var hand = !!(spell && GM.spells && spell === GM.spells['hand of fate']);
                 var result = original.call(this, spell, obj);
 
-                // Only track successful spell casts
+                // true means cast (win/backfire). false means nothing was cast
                 if (result === true) {
                     modTracking.spellCastTimes.push(Game.T);
+                    if (hand && Game.Has(SHADOW_DEEP_UPGRADE)) recordShadowDeepHandCast();
                 }
 
                 return result;
             };
         }, 'Wrap Grimoire castSpell for Spell Slinger');
+
+        // every wrinkler pop also bumps the total, so plain wrinklers are the total minus the clickler and shiny pops
+        var shadowDeepSources = [
+            function() { return shadowDeepTrack.pops.wrath; },
+            function() { return shadowDeepTrack.pops.golden; },
+            function() { return shadowDeepTrack.pops.reindeer; }, getLifetimeTurkeys, getLifetimeLanterns, getLifetimeCookieFish, getReagentsCollected,
+            function() { return getLifetimeWrinklers() - getLifetimeClicklers() - getLifetimeShinyWrinklers(); },
+            getLifetimeClicklers, getLifetimeShinyWrinklers,
+            function() { return Math.max(0, Game.lumpsTotal || 0); }
+        ];
+        registerHook('logic', function() {
+            var st = shadowDeepTrack;
+            if (!Game.Has(SHADOW_DEEP_UPGRADE)) {
+                if (st.last) { st.last = null; st.stamped = []; }
+                return;
+            }
+            var T = Game.T;
+            var loading = !!(Game.JNE && Game.JNE.isLoadingFromSave);
+
+            if (!shadowDeepWon('Bring me everything')) {
+                var sources = shadowDeepSources, n = sources.length, i;
+                if (!st.last) {
+                    st.last = [];
+                    for (i = 0; i < n; i++) st.last[i] = sources[i]();
+                } else {
+                    for (i = 0; i < n; i++) {
+                        var now = sources[i]();
+                        if (!loading && now > st.last[i]) st.stamped[i] = T;
+                        st.last[i] = now;
+                    }
+                    var lo = T - 11 * Game.fps, all = !loading;
+                    for (i = 0; all && i < n; i++) all = st.stamped[i] > lo;
+                    if (all) awardShadowDeepAchievement('Bring me everything');
+                }
+            }
+
+            if (!shadowDeepWon('Golden worms') && Game.wrinklers) {
+                var shiny = 0;
+                for (var w = 0; w < Game.wrinklers.length; w++) {
+                    var wr = Game.wrinklers[w];
+                    if (wr && wr.phase > 0 && wr.type == 1) shiny++;
+                }
+                if (shiny >= 14) awardShadowDeepAchievement('Golden worms');
+            }
+        }, 'Into the shadowy deep');
+
+        function grimoireRegenTerms(M) {
+            var balm = 1;
+            if (Game.hasBuff && Game.hasBuff('Balm of Merlin')) balm = 2;
+            else if (Game.hasBuff && Game.hasBuff('Balm of Merlin (misbrewed)')) balm = 0.5;
+            var acc = accomplishmintActive ? 10 : 1;
+            var mult = balm * (Game.Has('Unlimited free refills') ? 1.05 : 1) * acc;
+            var flat = Game.Has('Wizardly accomplishments') ? (Math.min(M.parent.level, 20) * 0.001) / Game.fps * acc : 0;
+            return { mult: mult, flat: flat };
+        }
+
+        function grimoireRefillSeconds(M) {
+            var t = grimoireRegenTerms(M), cap = M.magicM, K = Math.max(cap, 100), m = M.magic, ticks = 0;
+            var rate = function(x) { return Math.max(0.002, Math.pow(x / K, 0.5)) * 0.002 * t.mult + t.flat; };
+            while (m < cap && ticks < 1e7) {
+                var h = 10, mid = m + rate(m) * h / 2;
+                m = m + rate(mid) * h;
+                ticks += h;
+            }
+            return ticks / Game.fps;
+        }
+        Game.JNE.grimoireRefillSeconds = function() {
+            var M = Game.Objects['Wizard tower'] && Game.Objects['Wizard tower'].minigame;
+            return M && M.magicM !== undefined ? grimoireRefillSeconds(M) : null;
+        };
 
         // Centralized grimoire mana regen hook
         function hookCentralGrimoireRegen() {
@@ -3841,18 +3935,8 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                 else return;
                 if (!M.magicPS) return;
 
-                var vanillaRate = M.magicPS;
-                var wizardlyBonus = 0;
-                if (Game.Has && Game.Has('Wizardly accomplishments')) {
-                    wizardlyBonus = (Math.min(M.parent.level, 20) * 0.001) / Game.fps;
-                }
-
-                var balmMult = 1;
-                if (Game.hasBuff && Game.hasBuff('Balm of Merlin')) balmMult = 2;
-                else if (Game.hasBuff && Game.hasBuff('Balm of Merlin (misbrewed)')) balmMult = 0.5;
-
-                var finalRate = vanillaRate * balmMult * (Game.Has('Unlimited free refills') ? 1.05 : 1) + wizardlyBonus;
-                if (accomplishmintActive) finalRate *= 10;
+                var terms = grimoireRegenTerms(M);
+                var finalRate = M.magicPS * terms.mult + terms.flat;
                 M.magicPS = finalRate;
                 M.magic = Math.min(magicBefore + finalRate, M.magicM);
 
@@ -3929,6 +4013,8 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         }, 'Track garden soil type changes');
         // Golden cookie effect modification + wrath/achievement tracking
         injectGoldenPopFunc();
+        watchGoldenChainPops();
+        watchReindeerPops();
         injectGoldenInitFunc();
 
         if (Game.Upgrades && Game.Upgrades['Elder Covenant']) {
@@ -3962,6 +4048,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         // Lifetime tracking hooks
         wrapInto(reincarnateOrig, Game, 'Reincarnate', function(orig) {
             return function(bypass) {
+                if (bypass) foldRunCounters();
                 if (bypass && !puzzleModeActive && !accomplishmintActive) {
                     var bank = Game.Objects['Bank'] && Game.Objects['Bank'].minigame;
                     lifetimeData.stockMarketAssets = (lifetimeData.stockMarketAssets || 0) + (bank ? bank.profit || 0 : 0);
@@ -4085,7 +4172,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
     var kittenUpgradeNames = window.JNEData ? window.JNEData.kittenUpgradeNames : [];
     var modKittenUpgradeNameSet = {};
     kittenUpgradeNames.forEach(function(name) { modKittenUpgradeNameSet[name] = true; });
-    var heavenlyDonutUpgradeNames = window.JNEData ? window.JNEData.donutUpgradeNames : [];
+    var heavenlyBoxUpgradeNames = window.JNEData ? window.JNEData.boxUpgradeNames : [];
     var heavenlyGardenUpgradeNames = ['Sparkling sugar cane', 'Krazy kudzu', 'Magic mushroom'];
 
     // Generate combined mod upgrade names array on the fly
@@ -4112,9 +4199,9 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
             });
         }
 
-        // Conditionally add heavenly-generated cookie/garden upgrades when enabled
+        // Conditionally add heavenly generated cookie/garden upgrades when enabled
         if (modSettings.enableHeavenlyUpgrades) {
-            heavenlyDonutUpgradeNames.forEach(addName);
+            heavenlyBoxUpgradeNames.forEach(addName);
             heavenlyGardenUpgradeNames.forEach(addName);
         }
 
@@ -4151,6 +4238,71 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
 
     // List of all mod achievement names for debug reset
     var modAchievementNames = [];
+
+    // Into the shadowy deep: always shadow, outside the shadow toggle
+    var SHADOW_DEEP_UPGRADE = 'Into the shadowy deep';
+    var SHADOW_DEEP_NAMES = ['Bring me everything', 'It goes on and on my friend', 'Are we there yet?', 'Clone Clone Authentic Clone', 'Nonuple casting', 'Golden worms'];
+    function isAlwaysShadowAchievement(name) {
+        return name === 'Beyond the Leaderboard' || SHADOW_DEEP_NAMES.indexOf(name) !== -1;
+    }
+    var shadowDeepTrack = { last: null, stamped: [], handCasts: [], chainPops: 0, pops: { golden: 0, wrath: 0, reindeer: 0 } };
+    // Vanilla counters only count the spawn lead, but potion, spell, reward and sugar trade shimmers are not leads
+    function countShadowDeepPop(me, kind) {
+        if (!me || me._predictionMode) return;
+        var pops = shadowDeepTrack.pops;
+        if (kind === 'reindeer') { pops.reindeer++; return; }
+        if (me.force === 'cookie storm drop' || (me.forceObj && me.forceObj.type === 'cookie storm drop')) return;
+        pops.golden++;
+        if (me.wrath) pops.wrath++;
+    }
+    function watchReindeerPops() {
+        var rd = Game.shimmerTypes && Game.shimmerTypes['reindeer'];
+        if (!rd || !rd.popFunc || rd.popFunc._jneSdWatch) return;
+        var inner = rd.popFunc;
+        var watched = function(me) {
+            var result = inner.apply(this, arguments);
+            countShadowDeepPop(me, 'reindeer');
+            return result;
+        };
+        watched._jneSdWatch = true;
+        watched._inner = inner;
+        rd.popFunc = watched;
+    }
+    function getReagentsCollected() {
+        return (typeof PotionsM !== 'undefined' && PotionsM && PotionsM.reagentsCollected) ? PotionsM.reagentsCollected() : 0;
+    }
+    function watchGoldenChainPops() {
+        var gold = Game.shimmerTypes && Game.shimmerTypes['golden'];
+        if (!gold || !gold.popFunc || gold.popFunc._jneChainWatch) return;
+        var inner = gold.popFunc;
+        var watched = function(me) {
+            if (me && me._predictionMode) return inner.apply(this, arguments);
+            var st = shadowDeepTrack, chainBefore = this.chain;
+            var result = inner.apply(this, arguments);
+            countShadowDeepPop(me, 'golden');
+            if (!Game.Has(SHADOW_DEEP_UPGRADE)) { st.chainPops = 0; return result; }
+            if (this.last === 'chain cookie') {
+                st.chainPops = chainBefore === 0 ? 1 : st.chainPops + 1;
+                if (st.chainPops >= 66) awardShadowDeepAchievement('It goes on and on my friend');
+            }
+            return result;
+        };
+        watched._jneChainWatch = true;
+        watched._inner = inner; // read by tools/test_jne_orchestration.js
+        gold.popFunc = watched;
+    }
+    function awardShadowDeepAchievement(name) {
+        if (Game.Has(SHADOW_DEEP_UPGRADE)) markAchievementWon(name);
+    }
+    function shadowDeepWon(name) {
+        return !!(Game.Achievements[name] && Game.Achievements[name].won);
+    }
+    function recordShadowDeepHandCast() {
+        var T = Game.T, st = shadowDeepTrack;
+        st.handCasts = st.handCasts.filter(function(t) { return t > T - 15 * Game.fps; });
+        st.handCasts.push(T);
+        if (st.handCasts.length >= 9) awardShadowDeepAchievement('Nonuple casting');
+    }
 
     function processIcon(icon) {
         if (!icon) {
@@ -4207,7 +4359,6 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         return 1.0;
     }
     if (!Game.JNE) Game.JNE = {};
-    Game.JNE.buildingDiscountData = {};
     Game.JNE.getLunarZodiacYear = getLunarZodiacYear;
     Game.JNE.getCurrentLunarZodiac = getCurrentLunarZodiac;
     Game.JNE.getZodiacEffectMultiplier = getZodiacEffectMultiplier;
@@ -4217,6 +4368,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
     Game.JNE.getLifetimeTurkeys = getLifetimeTurkeys;
     Game.JNE.getLifetimeStockMarketAssets = getLifetimeStockMarketAssets;
     Game.JNE.getLifetimeShinyWrinklers = getLifetimeShinyWrinklers;
+    Game.JNE.getLifetimeClicklers = getLifetimeClicklers;
     Game.JNE.getLifetimeWrathCookies = getLifetimeWrathCookies;
     Game.JNE.getLifetimeCookieClicks = getLifetimeCookieClicks;
     Game.JNE.getLifetimeWrinklers = getLifetimeWrinklers;
@@ -4326,16 +4478,10 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
 
         var ach = new Game.Achievement(name, finalDesc, finalIcon);
 
-        // init vanilla properties
-        ach.id = Game.AchievementsN;
-        ach.name = name;
-        ach.dname = name;
         ach.shortName = name; // Required for Game.Win notification
-        ach.desc = finalDesc;
-        ach.baseDesc = finalDesc;
         ach.ddesc = finalDesc;
 
-        if (name === 'Beyond the Leaderboard') {
+        if (isAlwaysShadowAchievement(name)) {
             ach.pool = 'shadow';
             ach.order = order;
         } else if (shadowAchievementMode) {
@@ -4364,9 +4510,6 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
             }
         }
         ach.hide = 0;
-
-        ach.name = name;
-        ach.icon = finalIcon;
         ach.vanilla = false; // Mark as non-vanilla achievement
 
         // Add source text with mod icon and name
@@ -4379,12 +4522,6 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         if (requirement) {
             ach.requirement = requirement;
         }
-
-        // Register with game systems
-        Game.AchievementsById[Game.AchievementsN] = ach;
-        Game.Achievements[name] = ach; // Also register by name for Game.Win to work
-        ach.id = Game.AchievementsN;
-        Game.AchievementsN++;
 
         // If this achievement was restored from save, protect it from vanilla resets
         if (ach._restoredFromSave && ach.won === 1) {
@@ -4705,7 +4842,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
             setTimeout(() => {
                 Game.storeToRefresh = 1;
                 Game.upgradesToRebuild = 1;
-                if (Game.UpdateMenu) { Game.UpdateMenu(); }
+                refreshVanillaMenu();
             }, 100);
 
     } // End of addUpgradesToGame function
@@ -4935,7 +5072,8 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
             var slotIndex = parseInt(slot, 10);
             var currentId = Game.permanentUpgrades[slotIndex];
 
-            if (currentId !== -1) {
+            // undefined: vanilla only loads five slots, so slot VI is missing until it is added
+            if (currentId !== -1 && currentId !== undefined) {
                 continue;
             }
 
@@ -4959,10 +5097,11 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
             }
         }
 
-        if (menuNeedsUpdate && Game.UpdateMenu) {
+        if (menuNeedsUpdate) {
             Game.storeToRefresh = 1;
             Game.upgradesToRebuild = 1;
-            Game.UpdateMenu();
+            // deferred so the menu redraw never runs in the middle of a save load
+            setTimeout(refreshVanillaMenu, 0);
         }
     }
 
@@ -5032,13 +5171,14 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                 seasonT: Game.seasonT,
                 baseSeason: Game.baseSeason
             };
-            if (MOD_SEASONS[Game.season] || MOD_SEASONS[Game.baseSeason]) {
+            // only mod season keys are blanked, a forced vanilla season is saved as is
+            var blankSeason = !!MOD_SEASONS[Game.season], blankBase = !!MOD_SEASONS[Game.baseSeason];
+            if (blankSeason || blankBase) {
                 savedSeason = Game.season;
                 savedBaseSeason = Game.baseSeason;
                 savedSeasonT = Game.seasonT;
-                Game.season = '';
-                Game.baseSeason = '';
-                Game.seasonT = 0;
+                if (blankSeason) { Game.season = ''; Game.seasonT = 0; }
+                if (blankBase) Game.baseSeason = '';
                 seasonDirty = true;
             }
 
@@ -5103,9 +5243,9 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
 
         for (var i = 0; i < modUpgradeNames.length; i++) {
             var upgradeName = modUpgradeNames[i];
-            // same here, don't delete donuts/garden, HeavenlyUpgrades restores them
+            // same here, don't delete box contents/garden, HeavenlyUpgrades restores them
             if (heavenlyGardenUpgradeNames.indexOf(upgradeName) !== -1) continue;
-            if (heavenlyDonutUpgradeNames.indexOf(upgradeName) !== -1) continue;
+            if (heavenlyBoxUpgradeNames.indexOf(upgradeName) !== -1) continue;
             if (Game.Upgrades[upgradeName]) {
                 if (_enabledNamesSet[upgradeName]) {
                     // reuse the object, zero state so save-restore below is authoritative
@@ -5136,12 +5276,11 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         restoreModPermanentSlots();
         resetUnlockStateCache();
 
-        // If HU module is already loaded, restore donuts synchronously.
-        // On fresh page load the module isn't ready yet, so this no-ops and
-        // the deferred path (setupBoxOfDonuts via runUpgradeSetups) handles it.
+        // If the HU module is already initialized, restore bought states synchronously.
+        // On a fresh page load it isn't ready yet, and its own init load() handles it.
         if (Game.JNE && Game.JNE.HeavenlyUpgrades &&
-            typeof Game.JNE.HeavenlyUpgrades.restoreDonutsNow === 'function') {
-            Game.JNE.HeavenlyUpgrades.restoreDonutsNow();
+            typeof Game.JNE.HeavenlyUpgrades.restoreBoughtNow === 'function') {
+            Game.JNE.HeavenlyUpgrades.restoreBoughtNow();
         }
     }
 
@@ -5152,10 +5291,8 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
             var achievement = Game.Achievements[achievementName];
 
             if (achievement) {
-                // Special case: "Beyond the Leaderboard" is always a shadow achievement
-                if (achievementName === 'Beyond the Leaderboard') {
+                if (isAlwaysShadowAchievement(achievementName)) {
                     achievement.pool = 'shadow';
-                    // Never modify its order - it should keep its original custom order
                     continue; // Skip the normal pool switching logic for this achievement
                 }
 
@@ -5277,6 +5414,8 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                     case 'shinyWrinkler':
                         // Track shiny wrinklers popped (me.type==1)
                         return Game.JNE.getLifetimeShinyWrinklers() >= threshold;
+                    case 'clickler':
+                        return Game.JNE.getLifetimeClicklers() >= threshold;
                     case 'cookieFish':
                         return false; // Awarded directly on fish pop
                     case 'reindeer':
@@ -5324,7 +5463,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                         var lifetimeGardenSacrifices = (Game.Objects['Farm'].minigame && Game.Objects['Farm'].minigame.convertTimes) || 0;
                         return lifetimeGardenSacrifices >= threshold;
                     case 'allKittensOwned':
-                        var vanillaKittens = ['Kitten helpers', 'Kitten workers', 'Kitten engineers', 'Kitten overseers', 'Kitten managers', 'Kitten accountants', 'Kitten specialists', 'Kitten experts', 'Kitten consultants', 'Kitten assistants to the regional manager', 'Kitten marketeers', 'Kitten analysts', 'Kitten executives', 'Kitten admins', 'Kitten strategists', 'Kitten angels', 'Fortune #103'];
+                        var vanillaKittens = ['Kitten helpers', 'Kitten workers', 'Kitten engineers', 'Kitten overseers', 'Kitten managers', 'Kitten accountants', 'Kitten specialists', 'Kitten experts', 'Kitten consultants', 'Kitten assistants to the regional manager', 'Kitten marketeers', 'Kitten analysts', 'Kitten executives', 'Kitten admins', 'Kitten strategists', 'Kitten angels', 'Kitten wages', 'Fortune #103'];
                         var modKittens = kittenUpgradeNames;
 
                         if (threshold <= 18) {
@@ -5722,7 +5861,8 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
             u.unlockCondition = function() { return Game.AchievementsOwned >= u.threshold; };
         });
     }
-    var seasonalReindeerData = '00000';
+    // one bit per non-Christmas season; a save may hold fewer bits, the missing ones read as 0
+    var seasonalReindeerData = '000000';
 
     function getSeasonIndex(season) {
         var seasonMap = {
@@ -5730,7 +5870,8 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
             'fools': 1,
             'easter': 2,
             'halloween': 3,
-            'lunarnewyear': 4
+            'lunarnewyear': 4,
+            'thanksgiving': 5
         };
         return seasonMap[season] !== undefined ? seasonMap[season] : -1;
     }
@@ -5746,29 +5887,38 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
             seasonalData.customIcons[0],
             seasonalData.orders[0],
             function() {
-                return seasonalReindeerData.split('').every(function(char) { return char === '1'; });
+                // all six seasons; a short saved string must not pass early
+                for (var i = 0; i < 6; i++) {
+                    if (seasonalReindeerData.charAt(i) !== '1') return false;
+                }
+                return true;
             }
         );
     }
 
-    // lantern payout, shared with turkeys (zodiac is null outside LNY)
-    function lanternReward() {
+    // minimum base pay before zodiac and potion multipliers
+    var LANTERN_FLOOR = 168, TURKEY_FLOOR = 25;
+
+    // shared seasonal base pay for lanterns and turkeys: income share, buff scaling, then the floor
+    function gainReward(floor) {
         var val = Game.cookiesPs * 60;
         //good enough for orteil
         if (Game.hasBuff('Elder frenzy')) val *= 0.5;
         if (Game.hasBuff('Frenzy')) val *= 0.75;
-        var moni = Math.max(168, val);
+        var moni = Math.max(floor, val);
+        // Whisper of Boreas: "Seasonal rewards", so it covers turkeys too
+        var whisper = Game.hasBuff('Whisper of Boreas') || Game.hasBuff('Whisper of Boreas (misbrewed)');
+        if (whisper) moni *= whisper.power;
+        return moni;
+    }
 
+    // lantern-only modifier: the zodiac
+    function lanternMods(moni) {
         var zodiac = Game.JNE.getCurrentLunarZodiac();
         var valMod = 1;
         if (zodiac && zodiac.animal === 'Monkey') valMod = 1.20;
         if (zodiac && zodiac.animal === 'Rooster') valMod = 1.50;
-        moni *= 1 + (valMod - 1) * getZodiacEffectMultiplier(); // Apply seasons god bonus
-
-        // Apply potion effects for lantern gains
-        if (Game.hasBuff('Whisper of Boreas')) moni *= 1.2;
-        if (Game.hasBuff('Whisper of Boreas (misbrewed)')) moni *= 0.5;
-        return moni;
+        return moni * (1 + (valMod - 1) * getZodiacEffectMultiplier()); // Apply seasons god bonus
     }
 
     function createLanternShimmerType() {
@@ -5808,7 +5958,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                 me.l.style.backgroundSize = 'contain';
                 me.l.style.backgroundRepeat = 'no-repeat';
                 me.l.style.opacity = '0';
-                me.l.style.display = 'block';
+                me.l.style.display = 'none'; // shown once the delay ends and it is placed, so it is never clickable at the corner
                 me.l.setAttribute('alt', 'Lantern');
 
                 var dur = 4 + Math.random() * 2; // 4-6s base, randomized
@@ -5843,6 +5993,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                     return;
                 }
 
+                if (me.l.style.display !== 'block') me.l.style.display = 'block';
                 var progress = 1 - (t / (Game.fps * me.dur));
                 var curve = 1 - Math.pow(progress * 2 - 1, 12);
                 me.l.style.opacity = curve;
@@ -5857,7 +6008,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
             },
             popFunc: function(me) {
                 modTracking.lanternsClicked = (modTracking.lanternsClicked || 0) + 1;
-                var moni = lanternReward();
+                var moni = lanternMods(gainReward(LANTERN_FLOOR));
                 Game.Earn(moni);
                 if (typeof PotionsM !== 'undefined' && PotionsM && PotionsM.reagentRoll && PotionsM.reagentRoll('flower_petals', 0.15)) PotionsM._addReagent('flower_petals', 1, 'lantern');
                 var moniStr = loc('%1 cookie', LBeautify(moni));
@@ -5989,6 +6140,63 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         EXTRA_SEASONS.forEach(applySeasonHandlers);
     }
 
+    // the mod save restores only mod seasons, never over a newer timed vanilla season
+    function restoreModSeason(ss) {
+        if (!ss || !MOD_SEASONS[ss.season] || !Game.seasons || !Game.seasons[ss.season]) return false;
+        if (Game.season && Game.season !== Game.baseSeason && Game.seasonT > 0) return false;
+        Game.season = ss.season;
+        Game.seasonT = ss.seasonT || 0;
+        return true;
+    }
+
+    // exactly one season trigger shows as owned: the running timed season's
+    function settleSeasonTriggers() {
+        if (!Game.seasons || !Game.seasons[Game.season] || !(Game.seasonT > 0)) return;
+        for (var k in Game.seasons) {
+            var up = Game.seasons[k].triggerUpgrade;
+            if (!up) continue;
+            var want = k === Game.season ? 1 : 0;
+            if (up.bought === want) continue;
+            up.bought = want;
+            Game.UpgradesOwned += want ? 1 : -1;
+        }
+        Game.upgradesToRebuild = 1;
+        Game.storeToRefresh = 1;
+    }
+
+    // Like vanilla, a window season is decided at load from the date: active while its window is open,
+    // announced on load, and ended on load if its window closed while the game was closed.
+    // A timed season the player bought keeps running (restoreModSeason handles it).
+    function resolveExtraSeasonsOnLoad(ss) {
+        if (!Game.seasons) return;
+        EXTRA_SEASONS.forEach(function(s) {
+            var def = Game.seasons[s.key];
+            if (!def) return;
+            var icon = Game.Upgrades[s.trigger] && Game.Upgrades[s.trigger].icon;
+            var savedNatural = !!ss && ss.season === s.key && !(ss.seasonT > 0);
+            if (s.windowActive()) {
+                Game.baseSeason = s.key;
+                if (!Game.season || (Game.season === s.key && Game.seasonT <= 0)) {
+                    Game.season = s.key;
+                    Game.seasonT = -1;
+                    // the year is picked when the season starts and kept while it runs
+                    if (s.key === 'lunarnewyear' && Game.JNE) Game.JNE.lunarZodiacLocked = (savedNatural && ss.lunarZodiac) || null;
+                    if (s.onStart) s.onStart();
+                    else Game.Notify(def.start + '<div class="line"></div>', '', icon, 4);
+                }
+            } else {
+                if (Game.baseSeason === s.key) Game.baseSeason = '';
+                if ((Game.season === s.key && Game.seasonT <= 0) || savedNatural) {
+                    Game.Notify(def.over, '', def.endIcon || icon, 4);
+                    Game.season = '';
+                    Game.seasonT = 0;
+                }
+            }
+            Game.storeToRefresh = 1;
+            Game.upgradesToRebuild = 1;
+        });
+    }
+
     function applySeasonHandlers(s) {
         var up = Game.Upgrades[s.trigger];
         up.buyFunction = function() {
@@ -6027,18 +6235,13 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
             if (s.forceInWindow && !Game.season) { Game.season = s.key; Game.seasonT = -1; }
         }
         // after a load, a season still running means its trigger was bought
-        if (Game.season === s.key && Game.seasonT > 0 && !up.bought) {
-            up.bought = 1;
-            Game.UpgradesOwned++;
-            Game.upgradesToRebuild = 1;
-            Game.storeToRefresh = 1;
-        }
+        settleSeasonTriggers();
     }
 
     var MOD_SEASONS = { lunarnewyear: 1, thanksgiving: 1 };
     var COUPONS = [
         ['Coupon Code', 'Javascript console', 'Grants <b>1 additional</b> Terminal slot.', 'Verified working October 2014.', 19],
-        ['Your Other Half Off', 'You', 'Clone Escape cooldown is <b>25%</b> faster.', 'All selves are final, you must continue to be yourself at all times.', 22],
+        ['Your Other Half Off', 'You', 'Clone Escape cooldown is <b>15%</b> faster.', 'All selves are final, you must continue to be yourself at all times.', 22],
         ['A Steep Discount', 'Alchemy lab', 'Brew time is <b>10%</b> faster.', 'Glug glug glug.', 6],
         ['Refer a Friend', 'Fractal engine', 'Downline actions last <b>10%</b> longer.', 'It’s not a pyramid scheme. It’s a reverse funnel.', 18],
         ['Yard sale', 'Farm', 'Garden plants mutate <b>10%</b> more.', 'Everything must grow!', 2],
@@ -6053,7 +6256,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
     var JNE_ASSET_CDN = 'https://cdn.jsdelivr.net/gh/dfsw/Just-Natural-Expansion@main/assets/';
     var JNE_ART = {
         turkey: 'thanksgiving/turkey.png',
-        coupons: 'thanksgiving/coupons.png', //row 0 golden, row 1 wrath
+        coupons: 'thanksgiving/coupons.png',
         lantern1: 'lunarny/lantern1.png',
         lantern2: 'lunarny/lantern2.png',
         lantern3: 'lunarny/lantern3.png',
@@ -6142,8 +6345,9 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                 me.spd = me.base; me.turn = 15; me.age = 0; me.amp = TURKEY_WOBBLE; me.ph = Math.random() * Math.PI * 2;
                 var s = me.l.style;
                 s.width = s.height = S + 'px'; s.backgroundImage = 'url(' + jneArt('turkey') + ')';
-                s.backgroundSize = '256px 128px'; s.backgroundRepeat = 'no-repeat'; s.opacity = '1'; s.display = 'block';
+                s.backgroundSize = '256px 128px'; s.backgroundRepeat = 'no-repeat'; s.opacity = '1';
                 s.backgroundPosition = TURKEY_FRAMES[Math.floor(Math.random() * TURKEY_FRAMES.length)];
+                s.display = 'none'; // shown by updateFunc once placed, so it is never clickable at the corner
                 me.l.setAttribute('alt', 'Turkey');
             },
             updateFunc: function(me) {
@@ -6173,19 +6377,22 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                     }
                 }
                 if ((me.exiting && !inView) || me.age > Game.fps * 60) { me.die(); return; }
+                if (me.l.style.display !== 'block') me.l.style.display = 'block';
                 me.l.style.transform = 'translate(' + px + 'px,' + py + 'px) scaleX(' + (Math.cos(me.ang) < 0 ? -1 : 1) + ')'; // art faces right
             },
             popFunc: function(me) {
                 modTracking.turkeysCaught = (modTracking.turkeysCaught || 0) + 1;
                 var dinner = Game.Achievements['Dinner first'];
                 if (dinner && !dinner.won && Game.hasBuff('Cookie storm')) Game.Win('Dinner first');
-                var moni = lanternReward(), moniStr = loc('%1 cookie', LBeautify(moni));
+                var moni = gainReward(TURKEY_FLOOR), moniStr = loc('%1 cookie', LBeautify(moni));
                 Game.Earn(moni);
                 Game.Notify('You caught a turkey!', 'The turkey gives you ' + moniStr + '.', JNE.icon(18, 16, 'custom'), 6);
                 Game.Popup('<div style="font-size:80%;">+' + moniStr + '</div>', Game.mouseX, Game.mouseY);
                 Game.SparkleAt(Game.mouseX, Game.mouseY);
                 PlaySound('snd/shimmerClick.mp3');
                 Game.JNE.rollCoupon(0.20);
+                var P = window.PotionsM;
+                if (P && P.G && (P.G.reagents['rabbit_feet'] || 0) < 5) P.reagentRollOne(['rabbit_feet'], 'shimmer');
                 me.die();
             },
             missFunc: function() {},
@@ -6444,10 +6651,6 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                         upgrade[prop] = customProperties[prop];
                     }
                 }
-            }
-
-            if (upgradeInfo.effect && typeof upgradeInfo.effect === 'function') {
-                upgrade.effect = upgradeInfo.effect;
             }
 
             // Add required functions if they don't exist
@@ -6852,6 +7055,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
             } else {
                 // For Box upgrades, set the isBoxUpgrade property and apply source text
                 upgrade.isBoxUpgrade = true;
+                if (upgradeInfo.order !== undefined) upgrade.order = upgradeInfo.order;
 
                 // Create custom unlockCondition that checks if Box upgrade is actually OWNED (not just unlocked)
                 upgrade.unlockCondition = function() {
@@ -6920,9 +7124,6 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         try {
             // Add default effect and pool for discount upgrades
             if (upgradeInfo.type === 'discount') {
-                if (!upgradeInfo.effect) {
-                    upgradeInfo.effect = function() { return 1; };
-                }
                 if (!upgradeInfo.pool) {
                     upgradeInfo.pool = '';
                 }
@@ -7130,7 +7331,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         if (uiNeedsRefresh) {
             Game.storeToRefresh = 1;
             Game.upgradesToRebuild = 1;
-            if (Game.UpdateMenu) { Game.UpdateMenu(); }
+            refreshVanillaMenu();
         }
     }
 
@@ -7554,20 +7755,9 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
 
         try {
             var _ss = modSaveData && modSaveData.seasonState;
-            if (_ss && _ss.season && Game.seasons && Game.seasons[_ss.season]) {
-                Game.season = _ss.season;
-                Game.seasonT = _ss.seasonT || 0;
-            }
+            restoreModSeason(_ss);
             if (Game.JNE) Game.JNE.lunarZodiacLocked = (_ss && _ss.lunarZodiac) || null;
-            if (Game.season && Game.seasons && Game.seasons[Game.season] && Game.seasonT > 0) {
-                var _trigUp = Game.seasons[Game.season].triggerUpgrade;
-                if (_trigUp && !_trigUp.bought) {
-                    _trigUp.bought = 1;
-                    Game.UpgradesOwned++;
-                }
-                Game.upgradesToRebuild = 1;
-                Game.storeToRefresh = 1;
-            }
+            settleSeasonTriggers();
         } catch (_) {}
 
         // Restore puzzle mode active state from save data
@@ -7592,7 +7782,10 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                 // overlay the persisted run state so a reload resumes the run instead of restarting it
                 var runSnap = modSaveData.challengeRun;
                 if (runSnap) {
-                    if (runSnap.lifetime) lifetimeData = JSON.parse(JSON.stringify(runSnap.lifetime));
+                    if (runSnap.lifetime) {
+                        lifetimeData = JSON.parse(JSON.stringify(runSnap.lifetime));
+                        window.JNE_lifetimeData = lifetimeData; // the injected wrath counter writes through this pointer
+                    }
                     if (runSnap.modTracking) modTracking = JSON.parse(JSON.stringify(runSnap.modTracking));
                     restorePuzzleSnapshot(runSnap, true);
                     if (runSnap.counters) accompCounterIO(runSnap.counters, true);
@@ -7637,6 +7830,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                     lifetimeData.reindeerClicked = modSaveData.lifetime.reindeerClicked || 0;
                     lifetimeData.stockMarketAssets = modSaveData.lifetime.stockMarketAssets || 0;
                     lifetimeData.shinyWrinklersPopped = modSaveData.lifetime.shinyWrinklersPopped || 0;
+                    lifetimeData.clicklersPopped = modSaveData.lifetime.clicklersPopped || 0;
                     lifetimeData.wrathCookiesClicked = modSaveData.lifetime.wrathCookiesClicked || 0;
                     lifetimeData.totalCookieClicks = modSaveData.lifetime.totalCookieClicks || 0;
                     lifetimeData.wrinklersPopped = modSaveData.lifetime.wrinklersPopped || 0;
@@ -7693,13 +7887,12 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         // Restore mod season state now that the season definition is registered
         try {
             var _ss = modSaveData && modSaveData.seasonState;
-            if (_ss && _ss.season && Game.seasons && Game.seasons[_ss.season]) {
-                Game.season = _ss.season;
-                Game.seasonT = _ss.seasonT || 0;
-                if (Game.shimmerTypes && Game.shimmerTypes['lantern']) {
-                    Game.shimmerTypes['lantern'].reset();
-                }
+            var restoredSeason = restoreModSeason(_ss);
+            resolveExtraSeasonsOnLoad(_ss);
+            if ((restoredSeason || Game.season === 'lunarnewyear') && Game.shimmerTypes && Game.shimmerTypes['lantern']) {
+                Game.shimmerTypes['lantern'].reset();
             }
+            settleSeasonTriggers();
         } catch (_) {}
 
         // Mark mod as initialized before applying save data
@@ -7736,7 +7929,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         debugLog('continueModInitialization: save data applied during initialization');
 
         // custom building multipliers, after game is fully loaded
-        setTimeout(addCustomBuildingMultipliers, 2000);
+        setTimeout(setupBuildingUpgradeMultipliers, 2000);
 
         // Initialize menu system
         injectMenus();
@@ -8490,6 +8683,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
             Game.JNE.getZodiacVisitCount = getZodiacVisitCount;
             Game.JNE.getLifetimeStockMarketAssets = getLifetimeStockMarketAssets;
             Game.JNE.getLifetimeShinyWrinklers = getLifetimeShinyWrinklers;
+            Game.JNE.getLifetimeClicklers = getLifetimeClicklers;
             Game.JNE.getLifetimeWrathCookies = getLifetimeWrathCookies;
             Game.JNE.getLifetimeCookieClicks = getLifetimeCookieClicks;
             Game.JNE.getLifetimeWrinklers = getLifetimeWrinklers;
@@ -8620,6 +8814,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                         reindeerClicked: lifetimeData.reindeerClicked || 0,
                         stockMarketAssets: lifetimeData.stockMarketAssets || 0,
                         shinyWrinklersPopped: lifetimeData.shinyWrinklersPopped || 0,
+                        clicklersPopped: lifetimeData.clicklersPopped || 0,
                         wrathCookiesClicked: lifetimeData.wrathCookiesClicked || 0,
                         totalCookieClicks: lifetimeData.totalCookieClicks || 0,
                         wrinklersPopped: lifetimeData.wrinklersPopped || 0,
@@ -8632,7 +8827,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                         turkeysCaught: lifetimeData.turkeysCaught || 0,
                         zodiacVisited: lifetimeData.zodiacVisited || '000000000000',
                         lastGardenSacrificeTime: lifetimeData.lastGardenSacrificeTime || 0,
-                        seasonalReindeerData: seasonalReindeerData || '00000'
+                        seasonalReindeerData: seasonalReindeerData || '000000'
                     };
                 }
 
@@ -8886,6 +9081,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                         reindeerClicked: 0,
                         stockMarketAssets: 0,
                         shinyWrinklersPopped: 0,
+                        clicklersPopped: 0,
                         wrathCookiesClicked: 0,
                         totalCookieClicks: 0,
                         wrinklersPopped: 0,
@@ -9010,7 +9206,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                         // New format: use the saved bit string directly
                         seasonalReindeerData = modData.lifetime.seasonalReindeerData;
                         // Pad with zeros on the right if string is shorter than expected (for future season additions)
-                        while (seasonalReindeerData.length < 5) {
+                        while (seasonalReindeerData.length < 6) {
                             seasonalReindeerData += '0';
                         }
                         debugLog('mod.saveSystem.load: restored seasonalReindeerData from save:', seasonalReindeerData);
@@ -9176,7 +9372,8 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         for (var type in achievementData.other) {
             var data = achievementData.other[type];
 
-            if (!data.orders) continue;
+            // seasonalReindeer is created by createSeasonalReindeerAchievements below
+            if (!data.orders || type === 'seasonalReindeer') continue;
             for (var i = 0; i < data.names.length; i++) {
                     var actualRequirementType = (type === 'completionism') ? data.thresholds[i] : type;
                     var requirement = createRequirementFunction(actualRequirementType, data.thresholds[i]);
@@ -9310,7 +9507,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
             400000.2, // Order as requested
             function() {
                 // List of required vanilla shadow achievements (watch hyphens because that broke things and took forever to find)
-                var requiredAchievements = ['Four-leaf cookie', 'Seven horseshoes', 'All-natural cane sugar', 'Endless cycle', 'God complex', 'Third-party', 'When the cookies ascend just right', 'Speed baking I', 'Speed baking II', 'Speed baking III', 'True Neverclick', 'In her likeness', 'Just plain lucky', 'Last Chance to See', 'So much to do so much to see', 'Gaseous assets'];
+                var requiredAchievements = window.JNEData ? window.JNEData.vanillaShadowAchievements : [];
 
                 for (var i = 0; i < requiredAchievements.length; i++) {
                     var achievementName = requiredAchievements[i];
@@ -9325,6 +9522,42 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
             },
             [17, 5] // Custom icon
         );
+
+        createAchievement('Bring me everything', 'Collect a wrath cookie, golden cookie, reindeer, turkey, lantern, cookie fish, reagent, burst a wrinkler, clickler, and shiny wrinkler, as well as gain a sugar lump, all within 11 seconds.', JNE.icon(34, 3, 'main'), 400000.3, null);
+        createAchievement('It goes on and on my friend', 'Get a cookie chain to last 66 cookies.', JNE.icon(8, 0, 'main'), 400000.4, null);
+        createAchievement('Are we there yet?', 'Release the fractal engine minigame with 5 boredom active.', JNE.icon(29, 1, 'main'), 400000.5, null);
+        createAchievement('Clone Clone Authentic Clone', 'Solve the hardest tier Clone Escape puzzle with no hints and no errors within 3 minutes.', JNE.icon(4, 17, 'custom'), 400000.6, null);
+        createAchievement('Nonuple casting', 'Cast Force the Hand of Fate <b>nine times</b> within <b>15 seconds</b>. Success or backfire does not matter.', JNE.icon(18, 17, 'custom'), 400000.7, null);
+        createAchievement('Golden worms', 'Have 14 shiny wrinklers at once.', JNE.icon(19, 27, 'custom'), 400000.8, null);
+
+        // Heavenly-driven achievements: owned-state checks against Game.Upgrades (heavenly ones carry _heavenlyUpgrade).
+        var ownsAllHeavenly = function(prefix) {
+            var n = 0;
+            for (var k in Game.Upgrades) {
+                var u = Game.Upgrades[k];
+                if (!u._heavenlyUpgrade || (prefix && k.indexOf(prefix) !== 0)) continue;
+                n++;
+                if (!u.bought) return false;
+            }
+            return n > 0;
+        };
+        createAchievement('How to fully train your dragon', "Unlock Krumblor's third aura slot.", JNE.icon(30, 12, 'main'), 25000.223, function() {
+            return !!(Game.JNE.dragonSlot3 && Game.JNE.dragonSlot3.unlocked);
+        });
+        createAchievement('Discovery found discovery eliminated', 'Burst your first Clickler.', JNE.icon(14, 27, 'custom'), 21000.18, createRequirementFunction('clickler', 1));
+        createAchievement('Charles Darwin', 'Burst 66 Clicklers.', JNE.icon(16, 27, 'custom'), 21000.19, createRequirementFunction('clickler', 66));
+        createAchievement("Thats rather unfortunate", 'Own all of the Unfortunate Cookies.', JNE.icon(16, 16, 'custom'), 33000.457, function() {
+            return ownsAllHeavenly('Unfortunate #');
+        });
+        createAchievement('Completionist is next to godliness', 'Own all <b>279</b> heavenly upgrades.', JNE.icon(15, 18, 'custom'), 6001.599, function() {
+            var n = 0;
+            for (var k in Game.Upgrades) {
+                if (Game.Upgrades[k].pool !== 'prestige') continue;
+                n++;
+                if (!Game.Upgrades[k].bought) return false;
+            }
+            return n >= 279;
+        });
 
         checkAndMarkBeyondTheLeaderboard();
 
@@ -9691,101 +9924,75 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         }
     }
 
-    function addCustomBuildingMultipliers() {
-        if (Game.customMultipliersSetup) return;
-        if (!modSettings.enableBuildingUpgrades) return;
-        if (!Game.Objects || Object.keys(Game.Objects).length === 0) return;
+    var BUILDING_DISCOUNT = 0.15;
+    var BUILDING_EFFICIENCY = 0.25;
+    var buildingUpgradeIndex = null;
 
-        if (!Game.originalMagicCpS) {
-            Game.originalMagicCpS = Game.magicCpS;
-        }
+    function getBuildingUpgradeIndex() {
+        if (buildingUpgradeIndex) return buildingUpgradeIndex;
+        buildingUpgradeIndex = { discount: {}, efficiency: {} };
+        var list = (window.JNEData && window.JNEData.upgradeData && window.JNEData.upgradeData.building) || [];
+        list.forEach(function(u) {
+            if (!u.building || !u.name) return;
+            var set = u.type === 'discount' ? buildingUpgradeIndex.discount : buildingUpgradeIndex.efficiency;
+            (set[u.building] = set[u.building] || []).push({ name: u.name, building: u.building, tier: jneTierFor(u.threshold, 800) });
+        });
+        return buildingUpgradeIndex;
+    }
 
-        var previousMagicCpS = Game.magicCpS;
+    function isBoughtUpgrade(name) {
+        var u = Game.Upgrades[name];
+        return !!(u && u.bought);
+    }
+
+    function unshackleFactor(entry) {
+        var b = Game.Objects[entry.building];
+        var tier = Game.Tiers[entry.tier];
+        if (Game.ascensionMode == 1 || !b || !tier || !b.unshackleUpgrade) return 1;
+        if (!(Game.Has(b.unshackleUpgrade) && Game.Has(tier.unshackleUpgrade))) return 1;
+        return 1 + (b.id === 1 ? 0.25 : (20 - b.id) * 0.05);
+    }
+
+    // Game.magicCpS wrapper for the whole mod
+    function addMagicCpSModifier(fn) {
+        var list = Game._jneMagicCpSModifiers = Game._jneMagicCpSModifiers || [];
+        list.push(fn);
+        if (Game._jneMagicCpSInstalled) return;
+        Game._jneMagicCpSInstalled = true;
+        var base = Game.magicCpS || function() { return 1; };
         Game.magicCpS = function(what) {
-            var mult = previousMagicCpS(what);
-            if (upgradeData.building) {
-                for (var i = 0; i < upgradeData.building.length; i++) {
-                    var upgradeInfo = upgradeData.building[i];
-                    if (upgradeInfo && upgradeInfo.type !== 'discount' && upgradeInfo.building === what &&
-                        Game.Upgrades[upgradeInfo.name] && Game.Upgrades[upgradeInfo.name].bought) {
-                        mult *= 1.25;
-                    }
-                }
-            }
+            var mult = base.call(this, what);
+            for (var i = 0; i < list.length; i++) mult = list[i](what, mult);
             return mult;
         };
-
-        Game.customMultipliersSetup = true;
     }
 
-    // Apply building discount based on owned upgrades
-    function applyBuildingDiscount(buildingName, discountUpgrades) {
-        // Store discount upgrade names for this building
-        Game.JNE.buildingDiscountData[buildingName] = discountUpgrades;
-    }
+    function setupBuildingUpgradeMultipliers() {
+        if (Game._jneBuildingMultipliersSetup) return;
+        if (!modSettings.enableBuildingUpgrades) return;
+        if (!Game.Objects || Object.keys(Game.Objects).length === 0) return;
+        Game._jneBuildingMultipliersSetup = true;
 
-    function setupBuildingDiscountWrapper() {
-        // Only wrap once
-        if (Game._jneModifyBuildingPriceWrapped) return;
-        Game._jneModifyBuildingPriceWrapped = true;
+        var index = getBuildingUpgradeIndex();
 
-        if (!Game._jneOriginalModifyBuildingPriceJNE) Game._jneOriginalModifyBuildingPriceJNE = Game.modifyBuildingPrice;
+        addMagicCpSModifier(function(what, mult) {
+            (index.efficiency[what] || []).forEach(function(e) {
+                if (isBoughtUpgrade(e.name)) mult *= 1 + BUILDING_EFFICIENCY * unshackleFactor(e);
+            });
+            return mult;
+        });
+
+        var previousModifyBuildingPrice = Game.modifyBuildingPrice;
         Game.modifyBuildingPrice = function(building, price) {
-            price = Game._jneOriginalModifyBuildingPriceJNE.call(this, building, price);
-
-            var buildingKey = building.name;
-            if (!Game.JNE.buildingDiscountData[buildingKey]) {
-                buildingKey = building.id;
-            }
-
-            if (Game.JNE.buildingDiscountData[buildingKey]) {
-                var discountMultiplier = 1.0;
-                var discountUpgrades = Game.JNE.buildingDiscountData[buildingKey];
-
-                // Check each discount upgrade for this building
-                for (var i = 0; i < discountUpgrades.length; i++) {
-                    var upgradeName = discountUpgrades[i];
-                    if (Game.Upgrades[upgradeName] && Game.Upgrades[upgradeName].bought) {
-                        discountMultiplier *= 0.85; // Apply 15% discount cumulatively
-                    }
-                }
-                price *= discountMultiplier;
-            }
+            if (previousModifyBuildingPrice) price = previousModifyBuildingPrice.call(this, building, price);
+            (index.discount[building.name] || []).forEach(function(d) {
+                if (isBoughtUpgrade(d.name)) price *= 1 - BUILDING_DISCOUNT * unshackleFactor(d);
+            });
             return price;
         };
 
         Game.storeToRefresh = 1;
     }
-
-    // Initialize building discounts on slight delay
-    setTimeout(function() {
-        // Dynamically extract discount upgrades from data.js
-        if (window.JNEData && window.JNEData.upgradeData && window.JNEData.upgradeData.building) {
-            var buildingDiscounts = {};
-
-            // Group discount upgrades by building
-            for (var i = 0; i < window.JNEData.upgradeData.building.length; i++) {
-                var upgrade = window.JNEData.upgradeData.building[i];
-                if (upgrade.type === 'discount' && upgrade.building) {
-                    var buildingName = upgrade.building;
-                    if (!buildingDiscounts[buildingName]) {
-                        buildingDiscounts[buildingName] = [];
-                    }
-                    buildingDiscounts[buildingName].push(upgrade.name);
-                }
-            }
-
-            // Store discount data for each building
-            for (var buildingName in buildingDiscounts) {
-                if (buildingDiscounts.hasOwnProperty(buildingName)) {
-                    applyBuildingDiscount(buildingName, buildingDiscounts[buildingName]);
-                }
-            }
-
-            // wrapper, once after all data is populated
-            setupBuildingDiscountWrapper();
-        }
-    }, 1000);
 
     ensureEventSystem();
 
@@ -9813,10 +10020,21 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         Game.JNE.enableCookieAgeFromSave = false;
     }
     Game.JNE.isLoadingFromSave = true; // Start true so ticker skips updates until first save is loaded
+    Game.JNE.isLoadPending = function() { return pendingInitTimerId !== null; };
     Game.JNE.cookieAgeProgress = cookieAgeProgress;
     Game.JNE.shadowAchievementMode = shadowAchievementMode;
     Game.JNE.createAchievement = createAchievement;
     Game.JNE.markAchievementWon = markAchievementWon;
+    Game.JNE.addMagicCpSModifier = addMagicCpSModifier;
+
+    Game.JNE.onClonesPuzzleSolved = function(r) {
+        if (r.tier === 'V' && !r.mistakes && !r.hints && r.ms <= 180000 && !r.restored) {
+            awardShadowDeepAchievement('Clone Clone Authentic Clone');
+        }
+    };
+    Game.JNE.onDownlineRelease = function(boredomCount) {
+        if (boredomCount >= 5) awardShadowDeepAchievement('Are we there yet?');
+    };
     Game.JNE.accomplishmintSuppressed = accomplishmintSuppressed;
     Game.JNE.isAccomplishmintInEffect = function() {
         return !!(accomplishmintActive || Game.ascensionMode === ACCOMPLISHMINT_ID || (modSaveData && modSaveData.challengeMode === ACCOMPLISHMINT_ID));
