@@ -5,7 +5,7 @@
     'use strict';
 
     var modName = 'Just Natural Expansion';
-    var modVersion = '0.9.0';
+    var modVersion = '0.9.1';
     var debugMode = false;
     var BETA_MODE = false;
 
@@ -4255,13 +4255,18 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         pops.golden++;
         if (me.wrath) pops.wrath++;
     }
+    // Wrappers must survive a toString() + global eval (Frozen Cookies and heavenly predictor do this),
+    // so they only reach window globals, never closure variables.
     function watchReindeerPops() {
         var rd = Game.shimmerTypes && Game.shimmerTypes['reindeer'];
         if (!rd || !rd.popFunc || rd.popFunc._jneSdWatch) return;
         var inner = rd.popFunc;
+        window.JNE_sdInner = window.JNE_sdInner || {};
+        if (!window.JNE_sdInner.reindeer) window.JNE_sdInner.reindeer = inner; // first install only: a later copy would loop
+        window.JNE_sdCountPop = countShadowDeepPop;
         var watched = function(me) {
-            var result = inner.apply(this, arguments);
-            countShadowDeepPop(me, 'reindeer');
+            var result = window.JNE_sdInner.reindeer.apply(this, arguments);
+            window.JNE_sdCountPop(me, 'reindeer');
             return result;
         };
         watched._jneSdWatch = true;
@@ -4271,21 +4276,27 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
     function getReagentsCollected() {
         return (typeof PotionsM !== 'undefined' && PotionsM && PotionsM.reagentsCollected) ? PotionsM.reagentsCollected() : 0;
     }
+    function goldenChainStep(self, me, args) {
+        var st = shadowDeepTrack, chainBefore = self.chain;
+        var result = window.JNE_sdInner.golden.apply(self, args);
+        countShadowDeepPop(me, 'golden');
+        if (!Game.Has(SHADOW_DEEP_UPGRADE)) { st.chainPops = 0; return result; }
+        if (self.last === 'chain cookie') {
+            st.chainPops = chainBefore === 0 ? 1 : st.chainPops + 1;
+            if (st.chainPops >= 66) awardShadowDeepAchievement('It goes on and on my friend');
+        }
+        return result;
+    }
     function watchGoldenChainPops() {
         var gold = Game.shimmerTypes && Game.shimmerTypes['golden'];
         if (!gold || !gold.popFunc || gold.popFunc._jneChainWatch) return;
         var inner = gold.popFunc;
+        window.JNE_sdInner = window.JNE_sdInner || {};
+        if (!window.JNE_sdInner.golden) window.JNE_sdInner.golden = inner; // first install only: a later copy would loop
+        window.JNE_sdGoldenStep = goldenChainStep;
         var watched = function(me) {
-            if (me && me._predictionMode) return inner.apply(this, arguments);
-            var st = shadowDeepTrack, chainBefore = this.chain;
-            var result = inner.apply(this, arguments);
-            countShadowDeepPop(me, 'golden');
-            if (!Game.Has(SHADOW_DEEP_UPGRADE)) { st.chainPops = 0; return result; }
-            if (this.last === 'chain cookie') {
-                st.chainPops = chainBefore === 0 ? 1 : st.chainPops + 1;
-                if (st.chainPops >= 66) awardShadowDeepAchievement('It goes on and on my friend');
-            }
-            return result;
+            if (me && me._predictionMode) return window.JNE_sdInner.golden.apply(this, arguments);
+            return window.JNE_sdGoldenStep(this, me, arguments);
         };
         watched._jneChainWatch = true;
         watched._inner = inner; // read by tools/test_jne_orchestration.js
@@ -9578,11 +9589,27 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         }
     }
 
+    // vanilla achievements in the normal pool (shadow and dungeon ones excluded), the same count the star awards on
+    var VANILLA_STAR_NEEDED = 622;
+    function countVanillaStarOwned() {
+        var owned = 0;
+        for (var i in Game.AchievementsById) {
+            var me = Game.AchievementsById[i];
+            if (me && me.vanilla == 1 && me.pool === 'normal' && me.won) owned++;
+        }
+        return owned;
+    }
+
     function updateVanillaStarFlavor() {
         var star = Game.Achievements['Vanilla Star'];
         if (!star) return;
         if (!star._jneFlavorTemplate) star._jneFlavorTemplate = star.desc;
-        var left = modAchievementNames.filter(function(n) { return Game.Achievements[n] && !Game.Achievements[n].won; }).length;
+        // the shadow-deep six only count once "Into the shadowy deep" is owned; Beyond the Leaderboard never counts
+        var shadowDeepOn = !!Game.Has(SHADOW_DEEP_UPGRADE);
+        var left = modAchievementNames.filter(function(n) {
+            var a = Game.Achievements[n];
+            return a && !a.won && n !== 'Beyond the Leaderboard' && (shadowDeepOn || SHADOW_DEEP_NAMES.indexOf(n) === -1);
+        }).length;
         var text = left > 0 ? 'Now just ' + left + ' more to go.' : 'OMG you have done it.';
         if (star._jneFlavorText === text) return;
         star._jneFlavorText = text;
@@ -9758,19 +9785,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         }
 
         // Check vanilla achievements achievement
-        var vanillaAchievementsOwned = 0;
-
-        for (var i in Game.AchievementsById) {
-            var me = Game.AchievementsById[i];
-            // Only count achievements that are BOTH vanilla (vanilla == 1) AND in normal pool
-            if (me.vanilla == 1 && me.pool === 'normal') {
-                if (me.won) {
-                    vanillaAchievementsOwned++;
-                }
-            }
-        }
-
-        if (vanillaAchievementsOwned >= 622) {
+        if (countVanillaStarOwned() >= VANILLA_STAR_NEEDED) {
             var achievementName = 'Vanilla Star';
             if (Game.Achievements[achievementName] && !Game.Achievements[achievementName].won) {
                 markAchievementWon(achievementName);

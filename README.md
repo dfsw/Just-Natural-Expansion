@@ -57,6 +57,9 @@ The mobile version of Cookie Clicker does not support mods at this time.
 
 ## Changelog  
 
+### Version 0.9.1
+* Fix for a compatiability issue with Frozen Cookies and popping Golden/Wrath Cookies. 
+
 ### **Version 0.9.0 - Major Version - Heaven and Hell**
 * Added 53 new Heavenly Upgrades bringing the total to 150. There is a lot to discover and hopefully new content for those JNE end game players and some new stuff for mid JNE game people as well. 
 * Some existing heavenly upgrades may have been reordered, repriced, buffed, or nerfed. Hopefully nothing too devasting for anyone (please read Sugar predictor I to IV descriptions), but as always I am open to community feedback. 
