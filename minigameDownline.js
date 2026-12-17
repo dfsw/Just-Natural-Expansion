@@ -3,7 +3,7 @@
 (function() {
 'use strict';
 
-const DOWNLINE_VERSION = '1.0.11';
+const DOWNLINE_VERSION = '1.0.12';
 
 var downlineAchievementNames = [
     'Popularity factor',
@@ -1195,7 +1195,10 @@ DownlineM.init = function(div) {
           if (i >= 3 && QUIT_TICKER_HEADLINES[i - 2]) {
             var name = QUIT_TICKER_NAMES[Math.floor(Math.random() * QUIT_TICKER_NAMES.length)];
             if (i === 3 && Math.random() >= 0.2) continue;
-            addHeadlineToTickerPool(QUIT_TICKER_HEADLINES[i - 2](name));
+            if (G.tickerPool.indexOf(G.quitHeadline) < 0) {
+              G.quitHeadline = QUIT_TICKER_HEADLINES[i - 2](name);
+              addHeadlineToTickerPool(G.quitHeadline);
+            }
           }
         }
       }
@@ -3135,12 +3138,7 @@ DownlineM.init = function(div) {
       lumpWrap.addEventListener('click', function (e) {
         e.preventDefault();
         if (lumpBoostState.active) return;
-        if (Game.lumps >= 1) {
-          Game.Prompt(
-            '<h3>Sugar Rush&reg;</h3><div class="block"><div class="line"></div>Spend 1 sugar lump to increase Downline speed by 10x for 30 minutes?<div class="line">',
-            [['Yes', 'Game.ClosePrompt();window.DownlineMinigame.activateSugarRush();'], 'No']
-          );
-        }
+        if (Game.lumps >= 1) window.DownlineMinigame.activateSugarRush();
       });
     }
 
@@ -3526,9 +3524,8 @@ DownlineM.init = function(div) {
     DownlineM.updateNewsTicker = updateNewsTicker;
     DownlineM.doRebrand = doRebrand;
     DownlineM.downlineDoRelease = downlineDoRelease;
+    // spend goes through Game.spendLump so the lump confirmation setting applies
     DownlineM.activateSugarRushImpl = function() {
-      if ((Game.lumps || 0) < 1) return;
-      Game.lumps -= 1;
       Game.recalculateGains = 1;
       G.lumpSpeedBoostEnd = Date.now() + 30 * 60 * 1000;
       DownlineM.updateLumpBoostState();
@@ -3896,7 +3893,7 @@ var publicAPI = {
   },
   activateSugarRush: function() {
     if (Game.lumps >= 1 && DownlineM.activateSugarRushImpl) {
-      DownlineM.activateSugarRushImpl();
+      Game.spendLump(1, 'speed up Downline 10x for 30 minutes', DownlineM.activateSugarRushImpl)();
     }
   },
   getSaveData: existingAPI.getSaveData || undefined,

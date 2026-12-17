@@ -57,6 +57,20 @@ The mobile version of Cookie Clicker does not support mods at this time.
 
 ## Changelog  
 
+### Version 0.9.2
+* Nonuple casting now provides helpful console debugging info on attempts with over 4 FTHOF cast. 
+* Seasons getting stuck after certain puzzles should now be fixed.
+* Downline players with large numbers of players should no longer see their news ticker flooded with player quit messages. 
+* Potions you do not have the reagents to make will be faded out. 
+* Fever nightmare tooltip now tells you how long your last one took to pass (until 50 potions unlock), good luck on those world record attempts! 
+* Using a sugar lump in Clone Escape will now reroll your reward as well as reset the cooldown. 
+* Clone Escape now has a setting in options to use color blind friendly highlighting. 
+* Various fixes to Accomplishmint for the new Heavenly Upgrades in 0.9.0.
+* Some fixes to certain item lifetime counts getting wonky (Wrinkers, bingo wins, etc)
+* Balance changes and tweaks.
+* Minor bug fixes, improvements, and code cleanup. 
+
+
 ### Version 0.9.1
 * Fix for a compatiability issue with Frozen Cookies and popping Golden/Wrath Cookies. 
 

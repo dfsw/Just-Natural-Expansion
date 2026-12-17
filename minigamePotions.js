@@ -1712,12 +1712,14 @@ function updatePotionEffects() {
         function(p) {
             var s = new Game.shimmer('golden', {noWrath: true});
             s.force = PotionsM._attarPendingForced || PotionsM._attarSeededRoll(false);
+            s._jneMagic = true;
             PotionsM._attarPendingForced = null;
             Game.Notify(p.name + ' consumed', 'A golden cookie appears, it is mysterious.', getIconArray(p), 6);
         },
         function(p) {
             var s = new Game.shimmer('golden', {noWrath: true});
             s.force = PotionsM._attarPendingForced || PotionsM._attarSeededRoll(true);
+            s._jneMagic = true;
             PotionsM._attarPendingForced = null;
             Game.Notify(p.name + ' consumed', 'A golden cookie appears, it is mysterious.', getIconArray(p), 6);
         }
@@ -1927,6 +1929,7 @@ var G = {
     unlockedPrestige: [],         // IDs of prestige potions that have been unlocked
     recipeMap: null,              // encoded recipe map string; null = use fixed base recipes
     feverNightmareStart: 0,       // timestamp when fever nightmare started
+    feverFiftyMs: null,           // ms from this fever nightmare's start to 50 unlocked potions; null until reached
     craftsmanGrants: {},          // buildingIndex  count granted by Blood of the Craftsman this ascension
     cadenceExtensions: {},        // buff.name in seconds extended
     catalystSurgeEnd: 0           // ms timestamp; > Date.now() means Catalyst Surge active
@@ -2086,6 +2089,18 @@ function formatRemaining(sec) {
     if (m > 0) parts.push(m + 'm');
     if (s > 0 || parts.length === 0) parts.push(s + 's');
     return parts.join(' ');
+}
+
+// "8d 3h 3m and 16s"
+function formatFeverDuration(ms) {
+    var sec = Math.max(0, Math.floor(ms / 1000));
+    var d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    var parts = [];
+    if (d > 0) parts.push(d + 'd');
+    if (h > 0) parts.push(h + 'h');
+    if (m > 0) parts.push(m + 'm');
+    if (s > 0 || parts.length === 0) parts.push(s + 's');
+    return parts.length > 1 ? parts.slice(0, -1).join(' ') + ' and ' + parts[parts.length - 1] : parts[0];
 }
 
 function getSpriteSheet(sheetName) {
@@ -2949,7 +2964,7 @@ PotionsM._hookGarden = function() {
         Game._potionsGardenHooked = true;
         return;
     }
-    FM._jneOriginalHarvest = FM.harvest; // current (unhooked) vanilla fn; relaunch replaces it
+    if (!FM._jneOriginalHarvest) FM._jneOriginalHarvest = FM.harvest;
     var wrapper = function(x, y, manual) {
         var FM = Game.Objects['Farm'].minigame;
         var PM = FM.harvest._potionsM || PotionsM;
@@ -2974,23 +2989,20 @@ PotionsM._hookGarden = function() {
     };
     FM.harvest = wrapper;
 
-    // Track soil changes for terra (registered once; re-wraps only refresh the baseline)
+    // Track soil changes for terra
     PotionsM._lastGardenSoil = FM.soil || 0;
-    if (!Game._potionsGardenSoilHooked) {
-        Game._potionsGardenSoilHooked = true;
-        Game.registerHook('logic', function() {
-            if (PotionsM._loading) return;
-            var FM2 = Game.Objects['Farm'] && Game.Objects['Farm'].minigame;
-            if (!FM2) return;
-            var soil = FM2.soil || 0;
-            if (soil !== PotionsM._lastGardenSoil) {
-                for (var x = 0; x < 15; x++) { //soil changes get X extra rolls
-                    if (PotionsM.reagentRoll('terra')) { PotionsM._addReagent('terra', 1, 'soil_change'); break; }
-                }
-                PotionsM._lastGardenSoil = soil;
+    Game.registerHook('logic', function() {
+        if (PotionsM._loading) return;
+        var FM2 = Game.Objects['Farm'] && Game.Objects['Farm'].minigame;
+        if (!FM2) return;
+        var soil = FM2.soil || 0;
+        if (soil !== PotionsM._lastGardenSoil) {
+            for (var x = 0; x < 15; x++) { //soil changes get X extra rolls
+                if (PotionsM.reagentRoll('terra')) { PotionsM._addReagent('terra', 1, 'soil_change'); break; }
             }
-        });
-    }
+            PotionsM._lastGardenSoil = soil;
+        }
+    });
 
     FM.harvest._potionsHooked = true;
     FM.harvest._potionsM = PotionsM;
@@ -3009,7 +3021,7 @@ PotionsM._hookMarket = function() {
         return;
     }
 
-    MM._jneOriginalBuyGood = MM.buyGood;
+    if (!MM._jneOriginalBuyGood) MM._jneOriginalBuyGood = MM.buyGood;
     var wrapperBuy = function(id, n) {
         var MM = Game.Objects['Bank'].minigame;
         var PM = MM.buyGood._potionsM || PotionsM;
@@ -3029,7 +3041,7 @@ PotionsM._hookMarket = function() {
     wrapperBuy._potionsM = PotionsM;
     MM.buyGood = wrapperBuy;
 
-    MM._jneOriginalSellGood = MM.sellGood;
+    if (!MM._jneOriginalSellGood) MM._jneOriginalSellGood = MM.sellGood;
     var wrapperSell = function(id, n) {
         var MM = Game.Objects['Bank'].minigame;
         var PM = MM.sellGood._potionsM || PotionsM;
@@ -3050,22 +3062,19 @@ PotionsM._hookMarket = function() {
 
     // Track broker hires via logic hook delta, 1000 rolls per broker hired
     PotionsM._lastBrokers = MM.brokers || 0;
-    if (!Game._potionsBrokerHooked) {
-        Game._potionsBrokerHooked = true;
-        Game.registerHook('logic', function() {
-            if (PotionsM._loading) return;
-            var MM2 = Game.Objects['Bank'] && Game.Objects['Bank'].minigame;
-            if (!MM2) return;
-            var brokers = MM2.brokers || 0;
-            var delta = brokers - PotionsM._lastBrokers;
-            if (delta > 0) {
-                for (var k = 0; k < delta * 1000; k++) { //hiring a broker gets 1000 rolls
-                    if (PotionsM.reagentRoll('distilled_greed')) { PotionsM._addReagent('distilled_greed', 1, 'broker'); break; }
-                }
-                PotionsM._lastBrokers = brokers;
+    Game.registerHook('logic', function() {
+        if (PotionsM._loading) return;
+        var MM2 = Game.Objects['Bank'] && Game.Objects['Bank'].minigame;
+        if (!MM2) return;
+        var brokers = MM2.brokers || 0;
+        var delta = brokers - PotionsM._lastBrokers;
+        if (delta > 0) {
+            for (var k = 0; k < delta * 1000; k++) { //hiring a broker gets 1000 rolls
+                if (PotionsM.reagentRoll('distilled_greed')) { PotionsM._addReagent('distilled_greed', 1, 'broker'); break; }
             }
-        });
-    }
+            PotionsM._lastBrokers = brokers;
+        }
+    });
 
     MM.buyGood._potionsHooked = true;
     MM.buyGood._potionsM = PotionsM;
@@ -3083,7 +3092,7 @@ PotionsM._hookGrimoire = function() {
         var originalCastSpell = GM.castSpell;
         var wrapper = function(spell, obj) {
             var GM = Game.Objects['Wizard tower'].minigame;
-            var PM = GM._potionsM || GM.castSpell._potionsM || PotionsM;
+            var PM = GM.castSpell._potionsM || PotionsM;
             if (!Game._potionsGrimoireReady) return originalCastSpell.apply(this, arguments);
             // Detect misbrew by temporarily wrapping spell.fail and spell.win
             var origFail = spell.fail;
@@ -3110,10 +3119,8 @@ PotionsM._hookGrimoire = function() {
         };
         GM.castSpell = wrapper;
         GM.castSpell._potionsHooked = true;
-        GM._potionsCastWrapped = true;
     }
-    GM._potionsM = PotionsM;
-    if (GM.castSpell._potionsHooked) GM.castSpell._potionsM = PotionsM;
+    GM.castSpell._potionsM = PotionsM;
     Game._potionsGrimoireHooked = true;
     setTimeout(function() { Game._potionsGrimoireReady = true; }, 0);
 };
@@ -3239,6 +3246,9 @@ PotionsM.init = function(div) {
                 } else {
                     prestigeNote = '<br><br>There ' + (remaining === 1 ? 'is <b>1</b> more prestige potion' : 'are <b>' + remaining + '</b> more prestige potions') + ' to unlock.';
                 }
+            }
+            if (G.feverFiftyMs != null) {
+                prestigeNote = (prestigeNote ? prestigeNote + ' ' : '<br><br>') + 'Your last fever nightmare lasted <b>' + formatFeverDuration(G.feverFiftyMs) + '</b>.';
             }
             var drinkBtnStyle = 'margin:16px;padding:8px 16px;animation:rainbowCycle 5s infinite ease-in-out,pucker 0.2s ease-out;box-shadow:0px 0px 0px 1px #000,0px 0px 1px 2px currentcolor;background:linear-gradient(to bottom,transparent 0%,currentColor 500%);width:auto;text-align:center;';
             var drinkBtnHtml = '<div class="optionBox"><a class="option smallFancyButton" style="' + drinkBtnStyle + '" onclick="Game.ClosePrompt();if(window.PotionsM)PotionsM._performPrestige();">Enter Fever Nightmare</a></div>';
@@ -3426,6 +3436,14 @@ PotionsM.slotTooltip = function(slot) {
     };
 };
 
+// true when the stocked reagents cover every ingredient of the potion
+PotionsM._canMake = function(potion) {
+    for (var rk in potion.reagents) {
+        if ((G.reagents[rk] || 0) < potion.reagents[rk]) return false;
+    }
+    return true;
+};
+
 PotionsM._buildCatalog = function() {
     var grid = $('potions-catalog-grid');
     if (!grid) return;
@@ -3440,6 +3458,7 @@ PotionsM._buildCatalog = function() {
         seed.className = 'potions-catalog-seed';
         seed.dataset.potionId = p.id;
         seed.id = 'potionsSeed-' + p.id;
+        if (!PotionsM._canMake(p)) seed.style.opacity = '0.35';
 
         var sheetUrl = ICON_SHEETS[p.icon[2] || 'main'] || ICON_SHEETS.main;
         var iconEl = document.createElement('div');
@@ -3584,6 +3603,12 @@ PotionsM._buildReagents = function() {
     if (discoverableEl) discoverableEl.innerHTML = 'Your current reagent supply can discover ' + getDiscoverablePotionsCount() + ' unknown potions';
 
     PotionsM._buildCatalog();
+
+    for (var pi = 0; pi < POTIONS.length; pi++) {
+        var pot = POTIONS[pi];
+        var seedEl = pot.unlocked ? $('potionsSeed-' + pot.id) : null;
+        if (seedEl) seedEl.style.opacity = PotionsM._canMake(pot) ? '' : '0.35';
+    }
 };
 
 PotionsM._autoPopulateReagents = function(potion) {
@@ -4704,6 +4729,7 @@ PotionsM._buildSaveDataImpl = function() {
              up: G.unlockedPrestige || [],
              rm: G.recipeMap || null,
              fns: G.feverNightmareStart || 0,
+             ff: G.feverFiftyMs,
              sr: G.selectedReagents || [],
              cg: G.craftsmanGrants || {},
              ce: G.cadenceExtensions || {},
@@ -4767,6 +4793,7 @@ PotionsM._loadImpl = function(str) {
 
     // Load fever nightmare start timestamp
     G.feverNightmareStart = data.fns || 0;
+    G.feverFiftyMs = (typeof data.ff === 'number' && isFinite(data.ff) && data.ff >= 0) ? data.ff : null;
 
     // Load abuse prevention tracking
     G.craftsmanGrants = data.cg || {};
@@ -5063,6 +5090,7 @@ PotionsM._performPrestige = function() {
     PlaySound('snd/charging.mp3');
     G.prestigeCount = (G.prestigeCount || 0) + 1;
     G.feverNightmareStart = Date.now();
+    G.feverFiftyMs = null;
 
     // Unlock one random locked prestige potion for the first 10 prestiges
     if (G.prestigeCount <= 10) {
@@ -5581,6 +5609,7 @@ function checkAndAwardPotionsAchievements() {
         if (G.feverNightmareStart > 0 && state.unlockedPotionsCount >= 50) {
             var hoursSinceFever = (Date.now() - G.feverNightmareStart) / (1000 * 60 * 60);
             feverWithoutDawn = hoursSinceFever <= 8;
+            if (G.feverFiftyMs == null) G.feverFiftyMs = Date.now() - G.feverNightmareStart;
         }
 
         var conditions = [truffleHunter, potionMaster, transfiguration, alchemistCollector, advancedPlacement, feverWithoutDawn];

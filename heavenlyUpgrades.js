@@ -3,7 +3,7 @@
         'use strict';
 
         const SIMPLE_MOD_NAME = 'Just Natural Expansion';
-        const MOD_HU_VERSION = '1.1.0';
+        const MOD_HU_VERSION = '1.1.1';
         var isInitialized = false;
         const MOD_ICON = [15, 7];
         const GARDEN_SPRITE_SHEET_URL = (Game.resPath || 'https://orteil.dashnet.org/cookieclicker/') + 'img/gardenPlants.png';
@@ -3570,9 +3570,9 @@
                 var result = originalCastSpell.call(this, spell, obj);
                 if (spell && spell.name === 'Resurrect Abomination' && result !== -1) {
                     var chance = 0, upgrade = null;
-                    if (Game.Has('Alakazoodle evil noodle')) { chance = 0.03; upgrade = Game.Upgrades['Alakazoodle evil noodle']; }
-                    else if (Game.Has('Abra-Ka-Wiggle')) { chance = 0.02; upgrade = Game.Upgrades['Abra-Ka-Wiggle']; }
-                    else if (Game.Has('Skitter skatter skrum ahh')) { chance = 0.01; upgrade = Game.Upgrades['Skitter skatter skrum ahh']; }
+                    if (Game.Has('Alakazoodle evil noodle')) { chance = 0.015; upgrade = Game.Upgrades['Alakazoodle evil noodle']; }
+                    else if (Game.Has('Abra-Ka-Wiggle')) { chance = 0.01; upgrade = Game.Upgrades['Abra-Ka-Wiggle']; }
+                    else if (Game.Has('Skitter skatter skrum ahh')) { chance = 0.005; upgrade = Game.Upgrades['Skitter skatter skrum ahh']; }
                     if (chance > 0 && jneIndependentRandom() < chance) {
                         var found = false;
                         var check = function() {
@@ -6210,19 +6210,19 @@
 
             createHeavenlyUpgrade({
                 name: 'Skitter skatter skrum ahh', order: 1050.026, price: 25e15, icon: [28, 11], pos: [-5, 1883],
-                ddesc: '<b>Resurrect Abomination</b> spell has a <b>1%</b> chance to summon a shiny wrinkler.<q>oooooh it sparkles!</q>',
+                ddesc: '<b>Resurrect Abomination</b> spell has a <b>0.5%</b> chance to summon a shiny wrinkler.<q>oooooh it sparkles!</q>',
                 require: ['Rare game hunter']
             });
 
             createHeavenlyUpgrade({
                 name: 'Abra-Ka-Wiggle', order: 1050.027, price: 250e15, icon: JNE.icon(5, 16, 'custom'), pos: [-52, 1610],
-                ddesc: '<b>Resurrect Abomination</b> spell has a <b>2%</b> chance to summon a shiny wrinkler.',
+                ddesc: '<b>Resurrect Abomination</b> spell has a <b>1%</b> chance to summon a shiny wrinkler.',
                 require: ['Skitter skatter skrum ahh']
             });
 
             createHeavenlyUpgrade({
                 name: 'Alakazoodle evil noodle', order: 1050.028, price: 750e15, icon: JNE.icon(14, 16, 'custom'), pos: [-278, 1393],
-                ddesc: '<b>Resurrect Abomination</b> spell has a <b>3%</b> chance to summon a shiny wrinkler.<q>I think I missed this day at Hogwarts.</q>',
+                ddesc: '<b>Resurrect Abomination</b> spell has a <b>1.5%</b> chance to summon a shiny wrinkler.<q>I think I missed this day at Hogwarts.</q>',
                 require: ['Abra-Ka-Wiggle']
             });
 

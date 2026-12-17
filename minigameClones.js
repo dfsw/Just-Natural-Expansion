@@ -2,7 +2,7 @@
 (function() {
 'use strict';
 
-const CLONES_VERSION = '1.0.6';
+const CLONES_VERSION = '1.0.7';
 var PUZZLE_BASE_BETA = 'https://raw.githubusercontent.com/dfsw/Cookies/beta/puzzles/';
 var PUZZLE_BASE_RELEASE = 'https://raw.githubusercontent.com/dfsw/Just-Natural-Expansion/main/assets/ClonePuzzles/';
 var PUZZLE_BASE_FALLBACK = 'https://cdn.jsdelivr.net/gh/dfsw/Just-Natural-Expansion@main/assets/ClonePuzzles/';
@@ -1042,7 +1042,7 @@ function updateCooldown() {
 ClonesM.refillTooltip = function() {
     var tip = '<div style="padding:8px;width:300px;font-size:11px;text-align:center;" id="tooltipClonesRefill">';
     var lumpAmount = (typeof Beautify === 'function') ? Beautify(1) : '1';
-    tip += 'Click to reset the assignment cooldown for <span class="price lump">' + lumpAmount + ' sugar lump</span>.';
+    tip += 'Click to reset the assignment cooldown and reroll your held reward for <span class="price lump">' + lumpAmount + ' sugar lump</span>.';
     if (typeof Game.canRefillLump === 'function' && Game.canRefillLump() && typeof Game.getLumpRefillMax === 'function' && typeof Game.sayTime === 'function') {
         tip += '<br><small>(Can be done once every ' + Game.sayTime(Game.getLumpRefillMax(), -1) + '.)</small>';
     } else if (typeof Game.getLumpRefillRemaining === 'function' && typeof Game.fps === 'number' && typeof Game.sayTime === 'function') {
@@ -1145,6 +1145,9 @@ function rollReward(salt) {
     var score = Math.min(10, (DIFF_SCORES[t] || 2) - scorePenalty() + supremeIntellectBonus());
     var w = score >= 10 ? TIER_WEIGHTS[10] : score <= 1 ? TIER_WEIGHTS.low : TIER_WEIGHTS[score];
     // salt varies the seed so debug rerolls aren't pinned to the saved result
+    return pickReward(rng, score, w);
+}
+function pickReward(rng, score, w) {
     var roll = rng() * 100, cum = 0, tier = 5;
     for (var i = 0; i < 5; i++) { cum += w[i]; if (roll < cum) { tier = i + 1; break; } }
     var cands = REWARDS.filter(function(r) { return r.tier === tier && rewardUnlocked(r); });
@@ -1425,6 +1428,15 @@ ClonesM.redeemReward = function() {
     if (l('clonesRewardLine')) l('clonesRewardLine').innerHTML = rewardLineHtml();
     grantReward(r.reward);
 };
+// free reroll when a sugar lump refills the assignment; the lump count in the seed stops reload-scumming
+function sugarRerollReward() {
+    if (!G.reward) return;
+    var rng = rollRng(String((window.Game && Game.seed) || 'seed') + '/' + G.won + '/lumps' + Math.floor(Game.lumps));
+    G.reward = pickReward(rng, G.reward.score, G.reward.weights);
+    G.spinPending = 1;
+    closePrizeSlots();
+    spinPrize();
+}
 ClonesM.rerollReward = function() {
     if (!ClonesM.debug || !G.reward) return;
     G.reward = rollReward(++G.debugSalt);
@@ -1776,6 +1788,11 @@ var CSS = '.clones-wrap{padding:8px 12px 18px;font-size:12px;color:#ccc;position
 '.clones-cell.clones-clue-ref .clones-coords,.clones-cell.clones-clue-ref .clones-name{color:#87ceeb}' +
 '@keyframes clonesRefGlow{0%,100%{box-shadow:0 0 2px 1px rgba(135,206,235,0.13)}50%{box-shadow:0 0 8px 2px rgba(135,206,235,0.29)}}' +
 '@keyframes clonesRefInset{0%,100%{box-shadow:inset 0 0 2px 0 rgba(135,206,235,0.15)}50%{box-shadow:inset 0 0 10px 3px rgba(135,206,235,0.42)}}' +
+'.jne-clones-hc .clones-cell.clones-clue-ref{outline:3px solid #E69F00;animation:clonesRefGlowHC 3s ease-in-out infinite}' +
+'.jne-clones-hc .clones-cell.clones-clue-ref::after{animation:clonesRefInsetHC 3s ease-in-out infinite}' +
+'.jne-clones-hc .clones-cell.clones-clue-ref .clones-coords,.jne-clones-hc .clones-cell.clones-clue-ref .clones-name{color:#E69F00}' +
+'@keyframes clonesRefGlowHC{0%,100%{box-shadow:0 0 3px 2px rgba(230,159,0,0.4)}50%{box-shadow:0 0 10px 3px rgba(230,159,0,0.8)}}' +
+'@keyframes clonesRefInsetHC{0%,100%{box-shadow:inset 0 0 3px 0 rgba(230,159,0,0.3)}50%{box-shadow:inset 0 0 12px 3px rgba(230,159,0,0.6)}}' +
 '.clones-tag{position:absolute;width:0;height:0;z-index:15;cursor:pointer;filter:drop-shadow(0 0 2px var(--cc,#666))}' +
 '.clones-tag.top-right{top:0;right:0;border:0 solid transparent;border-width:0 17px 17px 0}.clones-tag.bottom-right{bottom:0;right:0;border:0 solid transparent;border-width:0 0 17px 17px}' +
 '.clones-tag.bottom-left{bottom:0;left:0;border:0 solid transparent;border-width:17px 0 0 17px}' +
@@ -1858,13 +1875,20 @@ ClonesM.launch = function() {
         });
         var refill = l('clonesLumpRefill');
         if (refill) AddEvent(refill, 'click', function() {
+            var cooling = G.nextPuzzleAt > Date.now();
+            if ((!cooling && !G.reward) || typeof Game.spendLump !== 'function') return;
+            if (typeof Game.canRefillLump === 'function' && !Game.canRefillLump()) return;
+            if ((Game.lumps || 0) < 1) return;
             playSnd('snd/tick.mp3');
-            if (G.nextPuzzleAt <= Date.now() || typeof Game.refillLump !== 'function') return;
-            Game.refillLump(1, function() {
+            // same spend as Game.refillLump, with a prompt that names what the lump does here
+            var what = cooling ? (G.reward ? 'refill and reroll' : 'refill') : 'reroll';
+            Game.spendLump(1, what, function() {
+                if (!Game.sesame) Game.lumpRefill = Game.getLumpRefillMax();
                 G.nextPuzzleAt = 0;
+                sugarRerollReward();
                 updateCooldown();
                 playSnd('snd/pop' + Math.floor(Math.random() * 3 + 1) + '.mp3', 0.75);
-            });
+            })();
         });
         updateCooldown();
         if (G.puzzle) {
@@ -2000,6 +2024,9 @@ ClonesM.launch = function() {
         var now = Date.now();
         if (now - cdTick >= 500) { cdTick = now; checkLayout(); ClonesM._updateEffs(); updateCooldown(); }
     };
+    // the Accomplishmint run saves and restores the cooldown around itself
+    ClonesM.getCooldownEnd = function() { return G.nextPuzzleAt; };
+    ClonesM.setCooldownEnd = function(t) { G.nextPuzzleAt = saveNum(t); updateCooldown(); };
     ClonesM.draw = function() {};
     ClonesM.onResize = function() { checkLayout(); };
     ClonesM.close = function() {
