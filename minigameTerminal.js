@@ -1126,7 +1126,7 @@ M.launch = function () {
             }
             config[field.id] = value;
         }
-        // pre-0.6.7 switch/season config, safe to remove after June 2027
+        // pre-0.6.7 switch/season config read only, safe to remove after June 2027
         if (program.key === 'switchSeason') {
             var legacySwitch = existingConfig && existingConfig.switch;
             var legacySeason = existingConfig && existingConfig.season;
@@ -1141,14 +1141,6 @@ M.launch = function () {
             delete config.season;
         }
         return config;
-    };
-
-    M.getProgramField = function (program, fieldId) {
-        if (!program || !program.config) return null;
-        for (var i = 0; i < program.config.length; i++) {
-            if (program.config[i].id === fieldId) return program.config[i];
-        }
-        return null;
     };
 
     M.getProgramSummary = function (program, config) {
@@ -1944,10 +1936,6 @@ M.launch = function () {
         potions._usePotionSlot(slotIndex);
         var slotLabel = findOptionLabel(getPotionSlotOptions(), slotIndex, 'Brew slot 1');
         return { success: true, message: 'Consumed potion from ' + slotLabel + '.' };
-    };
-
-    M.alchemy_Buffer_Consumer = function(slot) {
-        return M.brewSlot_Dispatch_Handler(slot);
     };
 
     M.registerProgramHandler('asyncSleepThread', function (config) {
@@ -3305,7 +3293,7 @@ M.launch = function () {
         }
 
         try {
-            // pre-0.6.7 save format, safe to remove after June 2027
+            // pre-0.6.7 format, read only: an unopened Terminal keeps its old cached string in newer saves
             var legacyFormat = str.indexOf(';') !== -1;
             var unlocked;
             var assignments = [];
@@ -3657,28 +3645,6 @@ if (typeof existingAPI.writeCache === 'function') {
 if (typeof existingAPI.requestSave === 'function') {
     window.TerminalMinigame.requestSave = existingAPI.requestSave;
 }
-
-window.TerminalMinigame.testVisibilityRestore = function() {
-    var testSaveString = '10 -1/-1/-1/-1/-1/-1/-1/-1/-1/-1 ~~~~~~~~~ 10 10 0 1';
-    M.load(testSaveString);
-    return 'Test complete - minigame should open in 50ms';
-};
-
-// DEBUG: Force open the minigame right now
-window.TerminalMinigame.forceOpen = function() {
-    if (M.parent && typeof M.parent.switchMinigame === 'function') {
-        M.parent.switchMinigame(true);
-    } else if (M.parent) {
-        M.parent.onMinigame = 1;
-        if (M.parent.minigameDiv && M.parent.minigameDiv.parentNode) {
-            M.parent.minigameDiv.parentNode.classList.add('onMinigame');
-        }
-        if (typeof M.parent.refresh === 'function') {
-            M.parent.refresh();
-        }
-    }
-    return 'Force open complete';
-};
 
 if (Game.Objects && Game.Objects['Javascript console']) {
     var jsConsole = Game.Objects['Javascript console'];

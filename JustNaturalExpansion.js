@@ -5,7 +5,7 @@
     'use strict';
 
     var modName = 'Just Natural Expansion';
-    var modVersion = '0.9.2';
+    var modVersion = '0.9.3';
     var debugMode = false;
     var BETA_MODE = false;
 
@@ -563,6 +563,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
             // full reset - clear mod save data to prevent cross-contamination
             modSaveData = null;
             loadFailedSave = null; // a deliberate wipe has to reach the save, even after a failed load
+            carriedSaveIds = { a: [], u: [], cu: [] };
             if (Game.JNE) Game.JNE.cookieAgeSavedData = null;
             if (window.CookieAge && window.CookieAge.resetData) window.CookieAge.resetData();
             debugLog('handleReset: cleared modSaveData to prevent cross-contamination');
@@ -3062,6 +3063,8 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                 var result = Game._jneOriginalLoadLumps.apply(this, arguments);
                 // Keep vanilla's offline catch-up lumpT; only undo a spurious lumpT on a fresh game
                 if (!hadLumpT && typeof Game.lumpT !== 'undefined') delete Game.lumpT;
+                // what this catch-up used, for reconcileStartupLumps on imports
+                if (Game.JNE) Game.JNE._lumpLoadSeen = { at: Date.now(), ov: Game.lumpOverripeAge, lumpT: Game.lumpT };
                 return result;
             };
             Game.loadLumps._lumpPatchApplied = true;
@@ -3077,7 +3080,8 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                     var harvestedAmount = Math.floor((Date.now() - oldLumpT) / Game.lumpOverripeAge);
                     if (harvestedAmount > 0) {
                         // Multiple overripe periods - adjust lumpT to account for all harvested
-                        Game.lumpT = oldLumpT + (Game.lumpOverripeAge * harvestedAmount);
+                        // floor the base: saves store floor(lumpT), so the predictor and a reload must agree on the seed
+                        Game.lumpT = Math.floor(oldLumpT) + (Game.lumpOverripeAge * harvestedAmount);
                     } else {
                         // Just harvested (not overripe) - reset timer to now
                         Game.lumpT = Date.now();
@@ -3397,7 +3401,6 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
             Game.shimmerTypes['golden'].popFunc = (0, eval)('(' + str + ')');
             window.JNE_lifetimeData = lifetimeData;
             Game.shimmerTypes['golden']._effectInjected = true;
-            Game._potionsGoldenCookieHooked = true;
             Game._improvedChainsHandled = true;
         } catch (error) {
             console.error('JNE: Error injecting popFunc modifications:', error);
@@ -3604,7 +3607,6 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                     }
                     return Game._jneOriginalGainBuff.call(this, type, time, arg1, arg2, arg3);
                 };
-                Game.gainBuff._jneGainBuffHooked = true;
                 Game._gainBuffHooked = true;
             }
         }, 'Hook into Game.gainBuff for frenzy buff modifications');
@@ -5027,22 +5029,18 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         }
     }
 
-    // mod upgrades outside the name list (season biscuits etc.) are not vanilla either, their ids shift between boots
     function isModUpgradeObj(u) {
         return !!u && (!!getModUpgradeNameSet()[u.name] || !u.vanilla);
     }
 
-    // hoisted: createUpgrades calls this before the Game.JNE API below is assigned
     function accomplishmintInEffect() {
         // modSaveData keeps the loaded challengeMode after the run ends, so trust it only while a load is running
         return !!(accomplishmintActive || Game.ascensionMode === ACCOMPLISHMINT_ID || (Game.JNE && Game.JNE.isLoadingFromSave && modSaveData && modSaveData.challengeMode === ACCOMPLISHMINT_ID));
     }
 
-    // names whose upgrade did not exist yet when the restore ran; retried, and kept in the save meanwhile
     var slotRestoreUnresolved = {};
     var slotRestoreTimer = null;
 
-    // slot -> name for the mod upgrades in the live slots, plus anything in slot VI (vanilla only saves I-V)
     function liveSlotBackup() {
         var out = {}, slots = Game.permanentUpgrades;
         for (var i = 0; i < slots.length; i++) {
@@ -6472,7 +6470,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
             var origGain = Game.gainBuff;
             Game.gainBuff = function(type, time) {
                 var args = Array.prototype.slice.call(arguments);
-                if (/^loan \d$/.test(type) && Game.Has('Overstock Sale')) args[1] = time * 1.1;
+                if (/^loan \d$/.test(type) && Game.Has('Overstock Sale') && !Game.JNE._isRestoringData) args[1] = time * 1.1;
                 return origGain.apply(this, args);
             };
             Game.gainBuff._jneOverstock = true;
@@ -7393,8 +7391,6 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
 
         // Handle cookie-specific properties
         if (upgrade.pool === 'cookie') {
-            upgrade.shortTooltip = function() { return this.desc || ''; };
-
             // CCSE cookie upgrade tooltip system
             upgrade.getCookieTooltip = function() {
                 var base = this.ddesc || this.desc || '';
@@ -7705,10 +7701,43 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         debugLog('restoreSavedAchievements: restored', restored, 'achievements and', aliased, 'aliased achievements');
     }
 
+    function isParsableSave(str) {
+        try { JSON.parse(str); return true; } catch (e) { return false; }
+    }
+
+    function showLoadFailedAlert(kind, length) {
+        var body, buttons = ['Okay'];
+        if (kind === 'paste') {
+            body = 'The <b>' + modName + '</b> part of the pasted save could not be read. It looks <b>cut off</b>, which usually happens when a save is pasted through something with a length limit, such as an Excel cell (32,767 characters).<br><br>It was <b>ignored</b>: your current ' + modName + ' progress is unchanged and keeps saving. Use <b>Options &rarr; Export save &rarr; Save to file</b> and load that file instead of pasting.';
+        } else if (kind === 'unreadable') {
+            body = 'The <b>' + modName + '</b> part of your save could not be read. It looks <b>cut off</b> (' + length + ' characters), which usually happens when a save is pasted through something with a length limit, such as an Excel cell (32,767 characters).<br><br>Your mod data has <b>not</b> been overwritten, but nothing from ' + modName + ' will be saved this session. Use <b>Options &rarr; Export save &rarr; Save to file</b> and load that file next time instead of pasting, or import a complete backup.';
+            buttons = [['Discard broken mod data', 'Game.JNE.confirmDiscardFailedModSave();'], 'Okay'];
+        } else {
+            body = 'Something went wrong while loading the <b>' + modName + '</b> part of your save.<br><br>Your mod data has <b>not</b> been overwritten, but nothing from ' + modName + ' will be saved this session. Reload the game to try again, and please report this if it keeps happening (details are in the browser console).';
+        }
+        setTimeout(function() {
+            try {
+                if (typeof Game.Prompt !== 'function') throw new Error('no Game.Prompt');
+                Game.Prompt('<id JNELoadFailed><h3>Mod save could not be loaded</h3><div class="block">' + body + '</div>', buttons);
+            } catch (e) {
+                try { new Game.Note(modName + ' load error', body.replace(/<[^>]*>/g, ' '), modIcon, 64800); } catch (e2) {}
+            }
+        }, 2000);
+    }
+
+    Game.JNE.confirmDiscardFailedModSave = function() {
+        Game.Prompt('<id JNEDiscardModSave><h3>Discard mod data?</h3><div class="block">This erases the unreadable mod data stored with your save. Achievements, upgrades and minigame progress that were only in it cannot be recovered.</div>', [['Discard', 'Game.JNE.discardFailedModSave();Game.ClosePrompt();'], 'Cancel']);
+    };
+    Game.JNE.discardFailedModSave = function() {
+        if (loadFailedSave === null) return;
+        loadFailedSave = null;
+        debugLog('discardFailedModSave: broken mod data discarded by the player');
+    };
+
     // load() threw part-way through. Falling back to empty defaults would let the next save write them over the
     // player's data, so keep the parsed save as the source of truth, put back what it holds, and freeze the mod
     // save until a clean load or a hard reset. continueModInitialization restores lifetime + tracking from it.
-    function recoverFromFailedLoad(str, data, minigamesApplied) {
+    function recoverFromFailedLoad(str, data, minigamesApplied, unreadable) {
         loadFailedSave = String(str);
         modSaveData = data || { upgrades: {} };
         [
@@ -7725,11 +7754,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                 var rd = data && data.lifetime && data.lifetime.seasonalReindeerData;
                 if (typeof rd === 'string') seasonalReindeerData = rd;
             },
-            function() {
-                new Game.Note(modName + ' load error',
-                    'Your JNE data is safe and won\'t be overwritten, but JNE progress made this session won\'t be saved. Reload the game to try again, and please report this if it keeps happening (details are in the browser console).',
-                    modIcon, 64800);
-            }
+            function() { showLoadFailedAlert(unreadable ? 'unreadable' : 'error', String(str).length); }
         ].forEach(function(step) {
             try { step(); } catch (e) { errorLog('recoverFromFailedLoad: step failed:', e); }
         });
@@ -8101,24 +8126,162 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
     // ============================================================================
     // SAVE DATA COMPRESSION FUNCTIONS
     // ============================================================================
+    // Save ids: owned names are saved as indexes into JNEData.saveIds[kind] (append-only, see tools/gen_save_ids.js).
+    // Names missing from the list stay names, so saves may mix both.
+    var saveIdCache = null;
+    // ids this build cannot resolve; written back unchanged. Reset on load and hard reset.
+    var carriedSaveIds = { a: [], u: [], cu: [] };
+    function saveIdTables() {
+        var ids = (window.JNEData && window.JNEData.saveIds) || {};
+        if (!saveIdCache || saveIdCache.src !== ids) {
+            saveIdCache = { src: ids, index: {} };
+            ['achievements', 'upgrades', 'heavenly'].forEach(function(kind) {
+                var map = Object.create(null);
+                (ids[kind] || []).forEach(function(n, i) { if (!(n in map)) map[n] = i; });
+                saveIdCache.index[kind] = map;
+            });
+        }
+        return { list: ids, index: saveIdCache.index };
+    }
+
+    function withCarried(ids, carried) {
+        var out = ids.slice();
+        carried.forEach(function(c) { if (out.indexOf(c) === -1) out.push(c); });
+        return out;
+    }
+
+    // '#<n>' marks a heavenly id this build cannot resolve
+    function namesToSaveIds(kind, names) {
+        var index = saveIdTables().index[kind];
+        return (names || []).map(function(n) {
+            if (typeof n !== 'string') return n;
+            if (index[n] !== undefined) return index[n];
+            var held = /^#(\d+)$/.exec(n);
+            if (held && kind === 'heavenly') return Number(held[1]);
+            return kind === 'achievements' ? n.replace(/%/g, '[PCT]') : n;
+        });
+    }
+
+    // unknown ids: kept as '#<n>' (keepUnknown) or pushed onto `carry`
+    function saveIdsToNames(kind, entries, keepUnknown, carry) {
+        var list = saveIdTables().list[kind] || [];
+        var out = [];
+        (Array.isArray(entries) ? entries : []).forEach(function(e) {
+            if (typeof e === 'number') {
+                if (list[e] !== undefined) out.push(list[e]);
+                else if (keepUnknown) out.push('#' + e);
+                else if (carry && carry.indexOf(e) === -1) carry.push(e);
+            } else if (typeof e === 'string') {
+                out.push(kind === 'achievements' ? e.replace(/\[PCT\]/g, '%') : e);
+            }
+        });
+        return out;
+    }
+
+    function heavenlyBlockToSave(block) {
+        if (typeof block !== 'string' || block === '') return block;
+        var obj;
+        try { obj = JSON.parse(block); } catch (e) { return block; }
+        if (!obj || typeof obj !== 'object') return block;
+        if (Array.isArray(obj.boughtUpgrades)) obj.boughtUpgrades = namesToSaveIds('heavenly', obj.boughtUpgrades);
+        if (obj.revokedBackup && Array.isArray(obj.revokedBackup.names)) obj.revokedBackup.names = namesToSaveIds('heavenly', obj.revokedBackup.names);
+        return obj;
+    }
+    function heavenlyBlockFromSave(obj) {
+        if (Array.isArray(obj.boughtUpgrades)) obj.boughtUpgrades = saveIdsToNames('heavenly', obj.boughtUpgrades, true);
+        if (obj.revokedBackup && Array.isArray(obj.revokedBackup.names)) obj.revokedBackup.names = saveIdsToNames('heavenly', obj.revokedBackup.names, true);
+        return obj;
+    }
+
+    function lumpDiagForSave() {
+        if (typeof Game.lumpT !== 'number' || !isFinite(Game.lumpT)) return null;
+        return [Math.floor(Game.lumpT), Math.round(Game.lumpOverripeAge || 0), Date.now()];
+    }
+
+    var lumpStartupWindow = true, lumpStartupLoadSeen = false, lumpReconcileSeq = 0;
+    function closeLumpStartupWindow() { setTimeout(function() { lumpStartupWindow = false; }, 0); }
+    function noteLumpDiag(lp, challenge) {
+        var startup = lumpStartupWindow && !lumpStartupLoadSeen;
+        lumpStartupLoadSeen = true;
+        lumpReconcileSeq++;
+        try {
+            if (!Game.JNE) Game.JNE = {};
+            var d = { saved: Array.isArray(lp) ? lp : null, loadedAt: Date.now(), lumpT: Game.lumpT, overripe: Game.lumpOverripeAge, startup: startup };
+            d.stale = !!(d.saved && !challenge && typeof Game.lumpT === 'number' && Game.lumpT < d.saved[0] - 1000); // challenge runs swap lumpT
+            Game.JNE.lumpDiag = d;
+            if (d.stale) errorLog('Sugar lump timer is older than the one this save was written with: ' + JSON.stringify(d));
+            if (!challenge && d.saved) scheduleLumpReconcile(d, lumpReconcileSeq);
+        } catch (e) {}
+    }
+
+    function reconcileStartupLumps(lp, seen) {
+        if (!Array.isArray(lp) || typeof lp[0] !== 'number' || typeof Game.lumpT !== 'number') return { skipped: 'no saved timer' };
+        if (!Game.canLumps || !Game.canLumps() || Game.ascensionMode == 1) return { skipped: 'lumps off' };
+        if (seen && Game.lumpT !== seen.lumpT) return { skipped: 'timer changed since load' };
+        var tS = lp[0], now = Date.now();
+        var hadGod = Object.prototype.hasOwnProperty.call(Game, 'hasGod'), god = Game.hasGod;
+        var slot = Game.JNE && Game.JNE.dragonSlot3, slotOn = slot && slot.unlocked;
+        var ovStart, ovReal;
+        try {
+            if (!seen) { Game.hasGod = undefined; if (slot) slot.unlocked = 0; }
+            Game.computeLumpTimes(); ovStart = seen ? seen.ov : Game.lumpOverripeAge;
+        } finally {
+            if (hadGod) Game.hasGod = god; else delete Game.hasGod;
+            if (slot) slot.unlocked = slotOn;
+            Game.computeLumpTimes(); ovReal = Game.lumpOverripeAge;
+        }
+        if (!(ovStart > 0) || !(ovReal > 0) || tS > now) return { skipped: 'bad timer' };
+        // vanilla sets lumpT from a second Date.now() after harvesting, so it lands a few ms past tS + n x overripe
+        var nStart = Math.round((Game.lumpT - tS) / ovStart), tol = Math.min(2000, ovStart / 100);
+        if (nStart < 0 || Math.abs(Game.lumpT - (tS + nStart * ovStart)) > tol) return { skipped: 'timer changed since load' };
+        var nReal = Math.floor((now - tS) / ovReal);
+        if (nReal < nStart) return { skipped: 'would remove lumps' };
+        if (nReal === nStart && ovReal === ovStart) return { skipped: 'nothing differs' };
+        var extra = nReal - nStart;
+        if (extra > 0) {
+            if (nStart === 0) { // vanilla granted nothing: the first one keeps the saved type
+                Game.harvestLumps(1, true);
+                Game.lumpCurrentType = 0;
+                if (extra > 1) Game.harvestLumps(extra - 1, true);
+            } else {
+                Game.lumpCurrentType = 0;
+                Game.harvestLumps(extra, true);
+            }
+            if (Game.Notify) Game.Notify('', 'You harvested <b>' + extra + '</b> more sugar lump' + (extra === 1 ? '' : 's') + ' while you were away.', [29, 14]);
+        }
+        if (nReal >= 1) {
+            Game.lumpT = tS + nReal * ovReal;
+            Game.computeLumpType();
+        }
+        return { fixed: extra > 0 || nReal >= 1, extra: extra, nStart: nStart, nReal: nReal, ovStart: ovStart, ovReal: ovReal };
+    }
+
+    function scheduleLumpReconcile(diag, seq) {
+        var since = Date.now();
+        // never inside load(): on an import vanilla runs its catch-up right after the mod loads
+        setTimeout(function attempt() {
+            try {
+                if (seq !== lumpReconcileSeq) return; // a newer load took over
+                var J = Game.JNE || {}, temple = Game.Objects && Game.Objects['Temple'];
+                var pantheonReady = typeof Game.hasGod === 'function' || !temple || !(temple.level > 0);
+                // the heavenly block only clears when its module loads, which never happens with the setting off
+                var huPending = !!J._huFileBlock && !!modSettings.enableHeavenlyUpgrades;
+                var restored = !huPending && !J._isRestoringData && !(J.isLoadPending && J.isLoadPending());
+                if (!(restored && pantheonReady && !J._pendingPantheon)) {
+                    if (Date.now() - since < 90000) { setTimeout(attempt, 1000); return; }
+                    if (!restored) return; // a Pantheon that never loads is not counted by vanilla either
+                }
+                var seen = J._lumpLoadSeen && J._lumpLoadSeen.at >= diag.loadedAt ? J._lumpLoadSeen : null;
+                if (!seen && !diag.startup) { diag.reconciled = { skipped: 'no catch-up record' }; return; }
+                diag.reconciled = reconcileStartupLumps(diag.saved, seen);
+                if (diag.reconciled.fixed) debugLog('Offline sugar lump catch-up corrected:', JSON.stringify(diag.reconciled));
+            } catch (e) { errorLog('Lump reconcile failed:', e && e.message ? e.message : e); }
+        }, 1000);
+    }
+
     function compressSaveData(saveObj) {
         try {
-            var heavenlyUpgradesArray = [];
-            var huData = saveObj.heavenlyUpgrades;
-            var huDataString = saveObj.heavenlyUpgrades; // Keep the full data string
-            if (typeof huData === 'string' && huData !== '') {
-                try {
-                    huData = JSON.parse(huData);
-                } catch (e) {}
-            }
-
-            if (huData && huData.boughtUpgrades && Array.isArray(huData.boughtUpgrades)) {
-                heavenlyUpgradesArray = huData.boughtUpgrades;
-            } else if (huData && huData.upgrades) {
-                // pre-0.6.7 save format, safe to remove after June 2027: legacy object format
-                heavenlyUpgradesArray = Object.keys(huData.upgrades)
-                    .filter(function(k) { return huData.upgrades[k].bought; });
-            }
+            var huBlock = heavenlyBlockToSave(saveObj.heavenlyUpgrades);
 
             var terminalData = saveObj.terminal;
             if (typeof terminalData === 'string' && terminalData.indexOf('%') !== -1) {
@@ -8127,20 +8290,18 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                 } catch (e) {}
             }
 
-            var wonAchievements = Object.keys(saveObj.achievements || {})
-                .filter(function(k) { return saveObj.achievements[k].won; })
-                .map(function(name) { return name.replace(/%/g, '[PCT]'); });
+            var wonAchievements = withCarried(namesToSaveIds('achievements', Object.keys(saveObj.achievements || {})
+                .filter(function(k) { return saveObj.achievements[k].won; })), carriedSaveIds.a);
 
             const compressed = {
                 v: saveObj.version,
                 ts: saveObj.saveTimestamp,
-                u: Object.keys(saveObj.upgrades || {})
-                    .filter(function(k) { return saveObj.upgrades[k].bought; }),
-                cu: Object.keys(saveObj.upgrades || {}) // coupons found but not bought
-                    .filter(function(k) { return saveObj.upgrades[k].unlocked && !saveObj.upgrades[k].bought; }),
+                u: withCarried(namesToSaveIds('upgrades', Object.keys(saveObj.upgrades || {})
+                    .filter(function(k) { return saveObj.upgrades[k].bought; })), carriedSaveIds.u),
+                cu: withCarried(namesToSaveIds('upgrades', Object.keys(saveObj.upgrades || {}) // coupons found but not bought
+                    .filter(function(k) { return saveObj.upgrades[k].unlocked && !saveObj.upgrades[k].bought; })), carriedSaveIds.cu),
                 a: wonAchievements,
-                h: heavenlyUpgradesArray, // read only by the pre-0.6.7 h[] reader, drop with it after June 2027
-                hu: huDataString, // Save full heavenly upgrades data
+                hu: huBlock,
                 lt: saveObj.lifetime,
                 s: saveObj.settings,
                 t: terminalData,
@@ -8159,7 +8320,8 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                 alt: saveObj.accomplishmintLastLumpT,
                 aps: saveObj.accomplishmintPreSnap,
                 acm: saveObj.accomplishmintPreMinigames,
-                ppr: saveObj.puzzlePreRun
+                ppr: saveObj.puzzlePreRun,
+                lp: saveObj.lumpDiag
             };
 
             return JSON.stringify(compressed);
@@ -8173,23 +8335,23 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
         try {
             const data = JSON.parse(str);
 
-            // pre-0.6.7 uncompressed save, safe to remove after June 2027
+            // uncompressed format: also what compressSaveData's error fallback writes, so keep reading it
             if (data.version !== undefined) {
                 return data;
             }
 
             const upgrades = {};
-            (data.u || []).forEach(function(name) {
+            carriedSaveIds = { a: [], u: [], cu: [] };
+            saveIdsToNames('upgrades', data.u, false, carriedSaveIds.u).forEach(function(name) {
                 upgrades[name] = {bought: 1};
             });
-            (data.cu || []).forEach(function(name) {
+            saveIdsToNames('upgrades', data.cu, false, carriedSaveIds.cu).forEach(function(name) {
                 upgrades[name] = {bought: 0, unlocked: 1};
             });
 
             const achievements = {};
-            (data.a || []).forEach(function(name) {
-                var actualName = name.replace(/\[PCT\]/g, '%');
-                achievements[actualName] = {won: 1};
+            saveIdsToNames('achievements', data.a, false, carriedSaveIds.a).forEach(function(name) {
+                achievements[name] = {won: 1};
             });
 
             var heavenlyUpgradesObj = {
@@ -8209,13 +8371,11 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                 } else if (typeof data.hu === 'object') {
                     heavenlyUpgradesObj = data.hu;
                 }
+                heavenlyBlockFromSave(heavenlyUpgradesObj);
             }
-
-            if (data.h && Array.isArray(data.h)) {
-                if (!heavenlyUpgradesObj.upgrades) heavenlyUpgradesObj.upgrades = {};
-                data.h.forEach(function(name) {
-                    heavenlyUpgradesObj.upgrades[name] = {bought: 1};
-                });
+            // Read-only: older saves keep the owned list in h when hu is missing or unusable (never written now).
+            if (!Array.isArray(heavenlyUpgradesObj.boughtUpgrades) && Array.isArray(data.h)) {
+                heavenlyUpgradesObj.boughtUpgrades = saveIdsToNames('heavenly', data.h, true);
             }
 
             var huData = JSON.stringify(heavenlyUpgradesObj);
@@ -8227,16 +8387,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                 Game.JNE.potionsSavedDataIsOpen = potionsIsOpen;
             }
 
-            // pre-0.6.7 save format, safe to remove after June 2027: encode unencoded terminal strings
             var terminalData = data.t;
-            if (typeof terminalData === 'string' && terminalData !== '') {
-                if (terminalData.indexOf('%') === -1 &&
-                    (terminalData.indexOf('{') !== -1 || terminalData.indexOf('~') !== -1)) {
-                    try {
-                        terminalData = encodeURIComponent(terminalData);
-                    } catch (e) {}
-                }
-            }
 
             return {
                 version: data.v,
@@ -8261,7 +8412,8 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                 accomplishmintLastLumpT: data.alt,
                 accomplishmintPreSnap: data.aps,
                 accomplishmintPreMinigames: data.acm,
-                puzzlePreRun: data.ppr
+                puzzlePreRun: data.ppr,
+                lumpDiag: data.lp
             };
         } catch (e) {
             errorLog('decompressSaveData: Error decompressing save data:', e);
@@ -8748,6 +8900,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
 
             this.initializeMod();
             Game.Win('Third-party');
+            closeLumpStartupWindow();
 
             // If load() never runs (no save data yet), perform first-run initialization
             setTimeout(function() {
@@ -9032,6 +9185,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                     // live run state so a reload resumes the run instead of restarting it
                     challengeRun: (Game.JNE && Game.JNE._challengeRunSave) || null,
                     accomplishmintLastLumpT: accomplishmintActive ? accomplishmintLastLumpT : 0,
+                    lumpDiag: lumpDiagForSave(),
                     // Pre-challenge snapshot so a reload never loses the player's real achievements
                     accomplishmintPreSnap: (accomplishmintActive && accomplishmintSnapshot) ? accomplishmintSnapshot.achievements : null,
                     accomplishmintPreMinigames: (accomplishmintActive && accomplishmintSnapshot) ? accomplishmintSnapshot.minigames : null,
@@ -9077,9 +9231,15 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
 
         // game calls this on load
         load: function(str) {
+            // a cut-off paste into a running game: keep the live progress, which is the only good copy this session
+            if (modInitialized && str && str.trim() !== '' && str !== '{}' && !isParsableSave(str)) {
+                showLoadFailedAlert('paste', String(str).length);
+                return;
+            }
             if (Game.permanentUpgrades) for (var psi = 5; psi < Game.permanentUpgrades.length; psi++) Game.permanentUpgrades[psi] = -1;
             modLoadInvoked = true;
             loadFailedSave = null; // every load attempt starts unfrozen, the catch below re-freezes on failure
+            carriedSaveIds = { a: [], u: [], cu: [] };
 
             //  Savescum safety: cancel any in-flight continueModInitialization
             if (pendingInitTimerId !== null) {
@@ -9112,9 +9272,17 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                     return;
                 }
 
+                // a block that won't parse (cut off by a paste, Excel's 32,767 cell cap) must freeze, not load as empty
+                try { JSON.parse(str); } catch (parseErr) {
+                    var unreadable = new Error('mod save is not valid JSON (' + str.length + ' chars, possibly truncated): ' + parseErr.message);
+                    unreadable.unreadableSave = true;
+                    throw unreadable;
+                }
+
                 // decompress (handles old + new formats)
                 const modData = decompressSaveData(str);
                 loadedModData = modData;
+                noteLumpDiag(modData && modData.lumpDiag, !!(modData && modData.challengeMode));
 
                 // Validate save data BEFORE resetting anything
                 if (!modData) {
@@ -9303,17 +9471,15 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                         debugLog('mod.saveSystem.load: restored lifetime data from save');
                     }
 
-                    // pre-0.6.7 save format, safe to remove after June 2027: migrate old seasonal reindeer achievements to bit string
                     if (modData.lifetime && modData.lifetime.seasonalReindeerData) {
-                        // New format: use the saved bit string directly
                         seasonalReindeerData = modData.lifetime.seasonalReindeerData;
-                        // Pad with zeros on the right if string is shorter than expected (for future season additions)
+                        // pad on the right so future seasons can be added
                         while (seasonalReindeerData.length < 6) {
                             seasonalReindeerData += '0';
                         }
                         debugLog('mod.saveSystem.load: restored seasonalReindeerData from save:', seasonalReindeerData);
                     } else if (modSaveData.achievements) {
-                        // Old format: migrate from individual achievements
+                        // pre-0.6.7 save format, safe to remove after June 2027: migrate old seasonal reindeer achievements to bit string
                         var oldAchievements = {
                             "Cupid's Reindeer": 0,      // valentines
                             "Business Reindeer": 1,     // fools
@@ -9341,7 +9507,7 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
                     console.error('[JNE Error] Error loading mod save data:', error);
                     debugLog('mod.saveSystem.load: error loading save data:', error);
                     // never fall back to empty defaults: restore from the parsed save and freeze the mod save
-                    recoverFromFailedLoad(str, loadedModData, minigameSavesApplied);
+                    recoverFromFailedLoad(str, loadedModData, minigameSavesApplied, !!(error && error.unreadableSave));
                     if (pendingInitTimerId !== null) clearTimeout(pendingInitTimerId); // the normal path may have queued one already
                     pendingInitTimerId = setTimeout(function() {
                         pendingInitTimerId = null;
@@ -10132,6 +10298,15 @@ function updateUnlockStatesForUpgrades(upgradeNames, enable) {
     Game.JNE.createAchievement = createAchievement;
     Game.JNE.markAchievementWon = markAchievementWon;
     Game.JNE.addMagicCpSModifier = addMagicCpSModifier;
+    // every name this build can save, per kind: what tools/gen_save_ids.js and the save id tests check JNEData.saveIds against
+    Game.JNE.saveIdSources = function() {
+        var hu = Game.JNE.HeavenlyUpgrades;
+        return {
+            achievements: modAchievementNames.slice(),
+            upgrades: getModUpgradeNames(),
+            heavenly: hu && typeof hu.getSavedNames === 'function' ? hu.getSavedNames() : []
+        };
+    };
 
     Game.JNE.onClonesPuzzleSolved = function(r) {
         if (r.tier === 'V' && !r.mistakes && !r.hints && r.ms <= 180000 && !r.restored) {

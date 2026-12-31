@@ -2192,11 +2192,4 @@ window.ClonesMinigame.removeAchievements = removeClonesAchievements;
     if (typeof existingAPI[k] === 'function') window.ClonesMinigame[k] = existingAPI[k];
 });
 
-window.ClonesMinigame.forceOpen = function() {
-    var b = getYou();
-    if (!b) return 'You building not found';
-    if (b.switchMinigame) b.switchMinigame(true); else b.onMinigame = 1;
-    if (b.refresh) b.refresh();
-    return 'Force open complete';
-};
 })();

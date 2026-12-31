@@ -1649,17 +1649,9 @@ function updatePotionEffects() {
         function(p) {
             Game.killBuff('Oxymel of Insanity');
             if (PotionsM._oxymeltTimer) clearInterval(PotionsM._oxymeltTimer);
-            PotionsM._oxymeltMult = 2.0;
             Game.gainBuff('Oxymel of Insanity', 60, 2.0);
             Game.recalculateGains = 1;
-            PotionsM._oxymeltTimer = setInterval(function() {
-                var buff = Game.hasBuff('Oxymel of Insanity');
-                if (buff) {
-                    PotionsM._oxymeltMult = PotionsM._oxymeltMult === 2.0 ? 0.1 : 2.0;
-                    buff.multCpS = PotionsM._oxymeltMult;
-                    Game.recalculateGains = 1;
-                }
-            }, 1000);
+            PotionsM._startOxymelFlip(2.0);
             Game.Notify(p.name + ' consumed', 'CPS begins to behave erratically.', getIconArray(p), 6);
         },
         null
@@ -1997,12 +1989,6 @@ PotionsM.updatePotionsBrewedDisplay = function() {
     PotionsM._potionsBrewedL.textContent = 'Potions consumed: ' + current + ' (total: ' + total + ')';
 };
 // Clear minigame hook flags so they re-register on each script reload
-Game._potionsGardenHooked = false;
-Game._potionsMarketHooked = false;
-Game._potionsGrimoireHooked = false;
-Game._potionsGrimoireLogicHooked = false;
-Game._potionsTerminalHooked = false;
-Game._potionsDownlineHooked = false;
 Game._potionsCadenceCleanupHookRegistered = false;
 PotionsM.parent = Game.Objects && Game.Objects['Alchemy lab'] ? Game.Objects['Alchemy lab'] : {
     id: 0,
@@ -2891,7 +2877,6 @@ PotionsM._hookTerminal = function() {
     // If already hooked update reference
     if (TM.onExecuteComplete && TM.onExecuteComplete._potionsHooked) {
         TM.onExecuteComplete._potionsM = PotionsM;
-        Game._potionsTerminalHooked = true;
         return;
     }
 
@@ -2905,7 +2890,6 @@ PotionsM._hookTerminal = function() {
     };
     TM.onExecuteComplete._potionsHooked = true;
     TM.onExecuteComplete._potionsM = PotionsM;
-    Game._potionsTerminalHooked = true;
 };
 
 PotionsM._hookDownline = function() {
@@ -2916,7 +2900,6 @@ PotionsM._hookDownline = function() {
     // If already hooked update reference
     if (DM.onActionAdd && DM.onActionAdd._potionsHooked) {
         DM.onActionAdd._potionsM = PotionsM;
-        Game._potionsDownlineHooked = true;
         return;
     }
 
@@ -2933,7 +2916,6 @@ PotionsM._hookDownline = function() {
         DM.onActionAdd._potionsHooked = true;
         DM.onActionAdd._potionsM = PotionsM;
     }
-    Game._potionsDownlineHooked = true;
 
     // Register onRelease callback to drop a reagent on release
     if (!DM.onRelease || !DM.onRelease._potionsHooked) {
@@ -2961,7 +2943,6 @@ PotionsM._hookGarden = function() {
     // If already hooked update reference
     if (FM.harvest && FM.harvest._potionsHooked) {
         FM.harvest._potionsM = PotionsM;
-        Game._potionsGardenHooked = true;
         return;
     }
     if (!FM._jneOriginalHarvest) FM._jneOriginalHarvest = FM.harvest;
@@ -3006,7 +2987,6 @@ PotionsM._hookGarden = function() {
 
     FM.harvest._potionsHooked = true;
     FM.harvest._potionsM = PotionsM;
-    Game._potionsGardenHooked = true;
 };
 
 PotionsM._hookMarket = function() {
@@ -3017,7 +2997,6 @@ PotionsM._hookMarket = function() {
     if (MM.buyGood && MM.buyGood._potionsHooked) {
         MM.buyGood._potionsM = PotionsM;
         MM.sellGood._potionsM = PotionsM;
-        Game._potionsMarketHooked = true;
         return;
     }
 
@@ -3079,7 +3058,6 @@ PotionsM._hookMarket = function() {
     MM.buyGood._potionsHooked = true;
     MM.buyGood._potionsM = PotionsM;
     MM.sellGood._potionsM = PotionsM;
-    Game._potionsMarketHooked = true;
 };
 
 PotionsM._hookGrimoire = function() {
@@ -3121,7 +3099,6 @@ PotionsM._hookGrimoire = function() {
         GM.castSpell._potionsHooked = true;
     }
     GM.castSpell._potionsM = PotionsM;
-    Game._potionsGrimoireHooked = true;
     setTimeout(function() { Game._potionsGrimoireReady = true; }, 0);
 };
 
@@ -3131,7 +3108,6 @@ PotionsM._hookWrinklerSpawn = function() {
     // If already hooked update reference
     if (Game.SpawnWrinkler._potionsHooked) {
         Game.SpawnWrinkler._potionsM = PotionsM;
-        Game._potionsWrinklerSpawnHooked = true;
         return;
     }
 
@@ -3164,7 +3140,6 @@ PotionsM._hookWrinklerSpawn = function() {
     wrapper._potionsHooked = true;
     wrapper._potionsM = PotionsM;
     Game.SpawnWrinkler = wrapper;
-    Game._potionsWrinklerSpawnHooked = true;
 };
 
 PotionsM.dragonBoostTooltip = function() {
@@ -3297,21 +3272,6 @@ Object.defineProperty(ICON_SHEETS, 'garden', {
 Object.defineProperty(ICON_SHEETS, 'custom', {
     get: function() { return getSpriteSheet('custom'); }
 });
-
-PotionsM._makeIcon = function(col, row, sheet, size) {
-    size = size || 48;
-    var sheetName = sheet || 'custom';
-    var sheetUrl = ICON_SHEETS[sheetName] || ICON_SHEETS.custom;
-    var el = document.createElement('span');
-    el.className = 'potions-icon';
-    el.style.backgroundImage = 'url(' + sheetUrl + ')';
-    el.style.backgroundPosition = (-col * 48) + 'px ' + (-row * 48) + 'px';
-    if (size !== 48) {
-        el.style.width = size + 'px';
-        el.style.height = size + 'px';
-    }
-    return el;
-};
 
 PotionsM._addTooltip = function(el, htmlFn, side) {
     side = side || 'bottom';
@@ -4977,14 +4937,8 @@ PotionsM._restorePendingBuffs = function() {
                         configurable: true
                     });
                 }
-                // Apply Venom multiplier on load (modifies wrinkler.sucked directly)
-                if (bd.n === 'Venom of the Basilisk' && Game.wrinklers) {
-                    for (var i = 0; i < Game.wrinklers.length; i++) {
-                        if (Game.wrinklers[i].phase == 2) {
-                            Game.wrinklers[i].sucked *= 1.1;
-                        }
-                    }
-                }
+                if (bd.n === 'Oxymel of Insanity') PotionsM._startOxymelFlip(power === 0.1 ? 0.1 : 2.0);
+                // Venom needs no re-apply: the saved wrinkler contents already include its 1.1
             }
         } catch(e) {}
     }
@@ -5085,6 +5039,17 @@ PotionsM._resetImpl = function(hard, _calledFromLoad) {
 };
 
 PotionsM._oxymeltMult = 1.0; // Oxymel of Insanity random CpS multiplier, updated each second
+PotionsM._startOxymelFlip = function(start) {
+    if (PotionsM._oxymeltTimer) clearInterval(PotionsM._oxymeltTimer);
+    PotionsM._oxymeltMult = start;
+    PotionsM._oxymeltTimer = setInterval(function() {
+        var buff = Game.buffs['Oxymel of Insanity'];
+        if (!buff) return;
+        PotionsM._oxymeltMult = PotionsM._oxymeltMult === 2.0 ? 0.1 : 2.0;
+        buff.multCpS = PotionsM._oxymeltMult;
+        Game.recalculateGains = 1;
+    }, 1000);
+};
 
 PotionsM._performPrestige = function() {
     PlaySound('snd/charging.mp3');
